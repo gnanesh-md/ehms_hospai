@@ -3,7 +3,7 @@
 # Build from the repository root:  docker build -f deploy/web.Dockerfile -t ehms-web .
 
 # ---- build the hospital app and the embedded OCR screens ----------------------------------------
-FROM node:22-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./frontend/
 RUN cd frontend && npm ci --no-audit --no-fund
@@ -14,7 +14,7 @@ COPY ocr-frontend/ ./ocr-frontend/
 RUN cd frontend && npm run build && cd ../ocr-frontend && npm run build
 
 # ---- runtime -------------------------------------------------------------------------------------
-FROM node:22-alpine
+FROM node:26-alpine
 ENV NODE_ENV=production PORT=8443 DATA_DIR=/data
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
