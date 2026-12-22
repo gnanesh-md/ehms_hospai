@@ -14,10 +14,14 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 12
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hospai
+      SESSION_PEPPER: ci-test-session-pepper-min-16-chars
+      CELERY_TASK_ALWAYS_EAGER: "true"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
       - run: pip install -r backend/backend/requirements-dev.txt
       - run: python -m compileall -q backend/backend
       - run: cd backend/backend && python -m utils.bootstrap && python smartrx_pipeline/step2_ingest_db.py
@@ -94,3 +98,30 @@ jobs:
           tests/test_smartrx_review.py tests/test_smartrx_audit.py tests/test_smartrx_hardening.py tests/test_smartrx_workflow.py
           tests/test_smartrx_case_review.py tests/test_smartrx_stage1_knowledge.py tests/test_smartrx_stage2_eval.py
           tests/test_smartrx_stage3_context.py tests/test_smartrx_stage4_retrieval.py tests/test_smartrx_stage5_ops.py
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Audit Python backend dependencies
+        run: |
+          pip install pip-audit
+          pip-audit -r backend/backend/requirements.txt
+        continue-on-error: true
+      - name: Audit frontend production dependencies
+        run: cd frontend && npm audit --omit=dev
+        continue-on-error: true
+      - name: Audit OCR frontend production dependencies
+        run: cd ocr-frontend && npm audit --omit=dev
+        continue-on-error: true
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
