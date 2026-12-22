@@ -77,7 +77,7 @@
     "express": "^5.2.1",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
-    "lucide-react": "^1.46.0",
+    "lucide-react": "^1.94.0",
     "mammoth": "^1.13.0",
     "nspell": "^2.1.5",
     "pdfjs-dist": "^6.4.299",
