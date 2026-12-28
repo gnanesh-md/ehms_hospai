@@ -342,7 +342,7 @@ def test_smartrx_patient_data_stays_in_its_hospital(two_hospitals, table):
 # ---------------------------------------------------------------- tables with no hospital_id of their own ----------
 
 # Global to the installation, not owned by one hospital; deploy/db/02_row_level_security.sql prints the reason for each.
-DELIBERATELY_UNSCOPED = {"hospitals", "patient_feedback", "whatsapp_media", "whatsapp_settings", "whatsapp_templates"}
+DELIBERATELY_UNSCOPED = {"alembic_version", "hospitals", "patient_feedback", "whatsapp_media", "whatsapp_settings", "whatsapp_templates"}
 
 
 @needs_rls

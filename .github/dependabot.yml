@@ -6,13 +6,39 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 0
+
+  - package-ecosystem: "pip"
+    directory: "/backend/hr-api"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: "pip"
+    directory: "/ocr-backend"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+
   - package-ecosystem: "npm"
     directory: "/frontend"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 0
+
+  - package-ecosystem: "npm"
+    directory: "/ocr-frontend"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+
   - package-ecosystem: "docker"
     directory: "/deploy"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: "docker"
+    directory: "/deploy/pgbouncer"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 0
