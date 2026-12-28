@@ -6,6 +6,11 @@ export type TimelineCategory = "Visit" | "Consultation" | "Prescription" | "Smar
 export interface TimelineRow { key: string; at: string; category: TimelineCategory; title: string; detail: string; actor: string; version: string; severity?: string | null }
 
 export interface VisitEventLike { id: number | string; event_type: string; description: string; actor?: string | null; created_at: string }
+
+/** The server stores a visit event as event_name / event_description; the screens read event_type / description. */
+export function toVisitEvent(row: Partial<VisitEventLike> & { event_name?: string | null; event_description?: string | null }): VisitEventLike {
+  return { id: row.id ?? "", event_type: row.event_type || row.event_name || "Visit event", description: row.description || row.event_description || "", actor: row.actor, created_at: row.created_at || "" }
+}
 export interface SmartRxEventLike { at: string; kind: string; actor?: string | null; drug_name?: string | null; detail?: string; severity?: string | null; version?: string | null }
 
 const SMARTRX_KIND: Record<string, { category: TimelineCategory; title: string }> = {

@@ -48,7 +48,18 @@ def finish_review(session_id: str, body: dict, hospital_id: int) -> str:
     status = "error"
     try:
         with get_connection(autocommit=True) as conn:
-            out, meta = pipeline.run_review(conn.cursor(), body, hospital_id, call_model=_model_caller(4500), call_verifier=_model_caller(1500),
+            cur = conn.cursor()
+            # take the job: a redelivered or repeated task finds it taken and does not call the model a second time
+            cur.execute("UPDATE smartrx.ai_review_session SET claimed_at = NOW() WHERE id::text = %s AND ai_status = 'pending' AND status = 'current' AND claimed_at IS NULL",
+                        (session_id,))
+            if cur.rowcount != 1:
+                # cancelled or overtaken while queued: do not spend a model call on it
+                cur.execute("UPDATE smartrx.ai_review_session SET ai_status = 'superseded' WHERE id::text = %s AND ai_status = 'pending' AND status = 'stale' AND claimed_at IS NULL",
+                            (session_id,))
+                cur.execute("SELECT ai_status FROM smartrx.ai_review_session WHERE id::text = %s", (session_id,))
+                row = cur.fetchone()
+                return row[0] if row else "missing"
+            out, meta = pipeline.run_review(conn.cursor(), body, hospital_id, call_model=_model_caller(5000), call_verifier=_model_caller(1500),
                                            on_stage=stage_recorder(session_id))
             model = None
             if meta["ai_status"] == "ok":

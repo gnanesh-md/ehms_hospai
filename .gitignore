@@ -62,3 +62,8 @@ frontend/playwright-report/
 
 # Production bind-mount data volumes
 volumes/
+
+# Local runtime state & Windows reserved-name guard
+live-link.txt
+nul
+backend/backend/smartrx_pipeline/.embed_progress.json

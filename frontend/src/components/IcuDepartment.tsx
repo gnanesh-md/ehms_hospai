@@ -1,3 +1,4 @@
+import { latestOnly } from "../lib/latestOnly"
 import { useEffect, useMemo, useState } from "react"
 import type { ReactNode } from "react"
 import { LineChart, Line, Tooltip, ResponsiveContainer } from "recharts"
@@ -396,23 +397,26 @@ export default function ICU({
     [scopedBeds],
   )
 
+  const [beginDetailLoad] = useState(latestOnly)
   const loadDetail = async (bed: Bed) => {
+    const stillWanted = beginDetailLoad()
     setSelectedBed(bed)
     setEmr(null)
     setIcu(null)
-    if (!bed.patient_id) return
+    if (!bed.patient_id) return setDetailLoading(false)
     setDetailLoading(true)
     try {
       const [emrRes, icuRes] = await Promise.all([
         apiFetch<EmrSnapshot>(`/api/emr/${bed.patient_id}`),
         apiFetch<IcuSnapshot>(`/api/icu/${bed.patient_id}`),
       ])
+      if (!stillWanted()) return
       setEmr(emrRes)
       setIcu(icuRes)
     } catch (error: any) {
-      reportError(setNotice, error, "Failed to load this patient's ICU record.")
+      if (stillWanted()) reportError(setNotice, error, "Failed to load this patient's ICU record.")
     } finally {
-      setDetailLoading(false)
+      if (stillWanted()) setDetailLoading(false)
     }
   }
   const refreshDetail = () => selectedBed && loadDetail(selectedBed)

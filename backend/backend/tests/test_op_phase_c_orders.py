@@ -92,11 +92,8 @@ def test_pharmacy_verify_uhid_check_payment_gate_and_batch_expiry(client, monkey
         "medicines_json": '[{"name":"Amoxicillin","quantity":10,"unit_price":12}]',
     }
     monkeypatch.setattr(db_mod, "get_pharmacy_prescription", lambda hid, pid: presc_state)
-    monkeypatch.setattr(db_mod, "add_visit_charge_to_invoice", lambda *a, **kw: {"invoice_id": 9, "invoice_no": "INV-OP-00009", "added_total": 120, "due_amount": 120})
-    monkeypatch.setattr(db_mod, "verify_pharmacy_prescription", lambda *a, **kw: True)
-    monkeypatch.setattr(db_mod, "get_sellable_stock", lambda hid, name: 50)
-    monkeypatch.setattr(db_mod, "create_pharmacy_sale", lambda *a, **kw: 1)
-    monkeypatch.setattr(db_mod, "fulfill_pharmacy_prescription", lambda *a, **kw: None)
+    monkeypatch.setattr(db_mod, "charge_and_verify_prescription", lambda *a, **kw: (9, "INV-OP-00009"))
+    monkeypatch.setattr(db_mod, "dispense_prescription", lambda *a, **kw: ("ok", []))
 
     verified = test_client.post(
         "/api/pharmacy/prescriptions/77/verify",

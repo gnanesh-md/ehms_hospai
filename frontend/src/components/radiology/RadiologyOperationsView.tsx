@@ -145,6 +145,16 @@ export function getStudyStatusCategory(
   return "ready_to_scan"
 }
 
+/** Pre-procedure safety checks as they stand before anyone has made them. */
+const NO_CHECKS = {
+  twoPointId: false,
+  pregnancySafety: false,
+  metallicImplant: false,
+  protocolReconciled: false,
+  contrastAllergy: false,
+  ivAccess: false,
+}
+
 export default function RadiologyOperationsView({
   onNavigateToReporting,
   onNavigateToWorklist,
@@ -203,7 +213,7 @@ export default function RadiologyOperationsView({
   // Technologist & completion form states
   const [performingTech, setPerformingTech] = useState("Duty Radiographer")
   const [actualProtocol, setActualProtocol] = useState("Standard diagnostic protocol as ordered")
-  const [operationalNotes, setOperationalNotes] = useState("Diagnostic images acquired successfully. Artifact free.")
+  const [operationalNotes, setOperationalNotes] = useState("")
   const [incompleteReason, setIncompleteReason] = useState("Patient motion artifact / claustrophobia")
   const [authExceptionReason, setAuthExceptionReason] = useState("Emergency clinical urgency / supervisor authorization")
 
@@ -499,30 +509,14 @@ export default function RadiologyOperationsView({
 
   // Initialize or get safety checklist for selected study from persistent record or memory
   const currentChecklist = useMemo(() => {
-    if (!selectedStudy) {
-      return {
-        twoPointId: true,
-        pregnancySafety: true,
-        metallicImplant: true,
-        protocolReconciled: true,
-        contrastAllergy: true,
-        ivAccess: true,
-      }
-    }
+    if (!selectedStudy) return NO_CHECKS
     if (selectedStudy.safetyChecklist) {
       return selectedStudy.safetyChecklist
     }
     if (checklistStore[selectedStudy.id]) {
       return checklistStore[selectedStudy.id]
     }
-    return {
-      twoPointId: selectedStudy.patientVerified ?? true,
-      pregnancySafety: true,
-      metallicImplant: true,
-      protocolReconciled: true,
-      contrastAllergy: true,
-      ivAccess: true,
-    }
+    return NO_CHECKS
   }, [selectedStudy, checklistStore])
 
   const allChecklistPassed = Object.values(currentChecklist).every(Boolean)
@@ -669,11 +663,21 @@ export default function RadiologyOperationsView({
       return
     }
 
+    // Starting is not the same as checking: the scan waits until someone has made every safety check.
+    const checklist = study.safetyChecklist || checklistStore[study.id] || NO_CHECKS
+    if (!Object.values(checklist).every(Boolean)) {
+      setSelectedStudyId(study.id)
+      showToast("Complete the pre-procedure safety checks before starting this scan.", "error")
+      return
+    }
+
     try {
       const nowTime = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
       const studyId = study.id || (study.umr ? `RAD-${study.umr}` : `RAD-${Date.now()}`)
 
-      // 1. Immediately lock selection and transition UI to Stage 2
+      // the workflow rules (billing clearance) come first: a refused start changes nothing
+      RadiologyWorkflowDb.updateStudyStatus(study.id || studyId, "IN PROGRESS", performingTech, study.room || "Scan Suite 1")
+
       setSelectedStudyId(studyId)
       setOverrideStage((prev) => ({
         ...prev,
@@ -687,22 +691,6 @@ export default function RadiologyOperationsView({
         if (study.id) localStorage.setItem(`hospai_rad_stage_${study.id}`, "2")
       } catch { }
 
-      // 2. Ensure all safety checklist items are verified
-      const allTrue = {
-        twoPointId: true,
-        pregnancySafety: true,
-        metallicImplant: true,
-        protocolReconciled: true,
-        contrastAllergy: true,
-        ivAccess: true,
-      }
-      setChecklistStore((prev) => ({
-        ...prev,
-        [studyId]: allTrue,
-        ...(study.id ? { [study.id]: allTrue } : {}),
-      }))
-
-      // 3. Persist to persistent database
       BillingDatabase.updateRadiologyStudy(study.id || studyId, {
         status: "In Progress",
         workflowStatus: "IN_PROGRESS",
@@ -710,19 +698,13 @@ export default function RadiologyOperationsView({
         scanStartedAt: study.scanStartedAt || nowTime,
         scanningStartedAt: (study as any).scanningStartedAt || new Date().toISOString(),
         patientVerified: true,
-        patientVerifiedAt: nowTime,
+        patientVerifiedAt: (study as any).patientVerifiedAt || nowTime,
         safetyCleared: true,
-        safetyClearedAt: nowTime,
-        safetyChecklist: allTrue,
+        safetyClearedAt: (study as any).safetyClearedAt || nowTime,
+        safetyChecklist: checklist,
         technician: performingTech,
         room: study.room || "Scan Suite 1",
       })
-
-      try {
-        RadiologyWorkflowDb.updateStudyStatus(study.id || studyId, "IN PROGRESS", performingTech, study.room || "Scan Suite 1")
-      } catch (err: any) {
-        console.warn("RadiologyWorkflowDb.updateStudyStatus notice:", err)
-      }
 
       UniversalRadiologyDb.logAudit({
         studyId: study.id || studyId,
@@ -782,7 +764,7 @@ export default function RadiologyOperationsView({
       try {
         RadiologyWorkflowDb.markStudyDone(
           targetId,
-          `${actualProtocol}. Operator Notes: ${operationalNotes}`,
+          [actualProtocol, operationalNotes && `Operator Notes: ${operationalNotes}`].filter(Boolean).join(". "),
           performingTech,
           "Senior Radiologic Technologist"
         )
@@ -883,7 +865,7 @@ export default function RadiologyOperationsView({
       try {
         RadiologyWorkflowDb.markStudyDone(
           targetId,
-          `${actualProtocol || "Standard diagnostic protocol as ordered"}. Operator notes: ${operationalNotes || "Diagnostic images acquired successfully."}`,
+          [actualProtocol || "Standard diagnostic protocol as ordered", operationalNotes && `Operator notes: ${operationalNotes}`].filter(Boolean).join(". "),
           performingTech,
           "Senior Radiologic Technologist"
         )

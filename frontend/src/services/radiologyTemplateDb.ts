@@ -396,6 +396,7 @@ export interface RadiologyReportRecord {
   fieldValues: Record<string, any>
   technicianNotes?: string
   technicianSignature?: string
+  technicianName?: string
   radiologistName?: string
   uploadedFileUrl?: string
   uploadedFileName?: string

@@ -2,6 +2,7 @@
 // already holds. Kept out of the screens so the same bill or journey PDF comes
 // out whether it is sent from Billing, the patient chart or the discharge desk.
 
+import { hasSponsor } from "../lib/payer"
 import type { ClaimRecord, PaymentRecord } from "../services/billingDb"
 import type { PatientDocument } from "../services/patientMessaging"
 import { buildPatientPdf, documentFilename, downloadPatientDocument, type DocSection } from "./patientDocumentPdf"
@@ -105,7 +106,7 @@ export async function buildBillDocument(
         ["Department", claim.department],
         ...(claim.attendingDoctor ? ([["Consultant", claim.attendingDoctor]] as [string, string][]) : []),
         ["Date of service", when(claim.dateOfService)],
-        ...(claim.insuranceProvider && claim.insuranceProvider !== "Self-Pay"
+        ...(hasSponsor(claim.insuranceProvider)
           ? ([["Payer", claim.insuranceProvider]] as [string, string][])
           : []),
       ],

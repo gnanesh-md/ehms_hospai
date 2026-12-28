@@ -5,6 +5,7 @@ const base = { checkStatus: "ready" as const, engineRan: true, unacknowledgedCri
 check("everything settled: both ready", authorise(base).medicines.state === "ready" && authorise(base).investigations.state === "ready")
 check("an unacknowledged critical blocks medicines but not tests", authorise({ ...base, unacknowledgedCriticals: 1 }).medicines.state === "blocked" && authorise({ ...base, unacknowledgedCriticals: 1 }).investigations.state === "ready")
 check("an unsettled patient conflict blocks both", authorise({ ...base, unresolvedContextConflicts: 1 }).medicines.state === "blocked" && authorise({ ...base, unresolvedContextConflicts: 1 }).investigations.state === "blocked")
+check("an investigation waiting for the doctor holds tests, not medicines", authorise({ ...base, uncheckedInvestigations: 1 }).investigations.state === "blocked" && authorise({ ...base, uncheckedInvestigations: 1 }).medicines.state === "ready")
 check("an unreadable frequency blocks medicines", authorise({ ...base, linesWithUnreadableFrequency: 1 }).medicines.state === "blocked")
 check("a running check is 'checking', not ready", authorise({ ...base, checkStatus: "loading" }).medicines.state === "checking")
 check("a check that did not run needs an audited reason", authorise({ ...base, engineRan: false }).medicines.state === "needs_reason")

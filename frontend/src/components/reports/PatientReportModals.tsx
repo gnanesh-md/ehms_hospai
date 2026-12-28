@@ -1,3 +1,4 @@
+import { samePatient } from "../../lib/patientMatch"
 import { helplineText } from "../../services/hospitalContacts"
 import React, { useState } from "react"
 import {
@@ -107,12 +108,11 @@ export function resolvePatientClinicalRecord(
     (raw.ward ? "Inpatient" : raw.triage_category ? "Emergency" : "Outpatient")
 
   // 1. Check OP encounters
+  const who = { ids: [rawUmr], name: rawName }
   const allEncounters = db.getEncounters()
   const enc = allEncounters.find(
     (e) =>
-      e.id === rawId ||
-      (rawUmr && e.umr === rawUmr) ||
-      (rawName && e.patientName.toLowerCase() === rawName.toLowerCase()),
+      e.id === rawId || samePatient({ ids: [e.umr], name: e.patientName }, who),
   )
 
   // 2. Check ER visits
@@ -121,10 +121,7 @@ export function resolvePatientClinicalRecord(
     (v) =>
       `ER-${v.id}` === rawId ||
       String(v.id) === rawId ||
-      (rawUmr && v.patient_id === rawUmr) ||
-      (rawName &&
-        v.patient_name &&
-        v.patient_name.toLowerCase() === rawName.toLowerCase()),
+      samePatient({ ids: [v.patient_id], name: v.patient_name }, who),
   )
 
   // 3. Check Inpatient Bed
@@ -134,10 +131,7 @@ export function resolvePatientClinicalRecord(
       `IP-ADM-${b.id}` === rawId ||
       `IP-${b.id}` === rawId ||
       String(b.id) === rawId ||
-      (rawUmr && b.patient_id === rawUmr) ||
-      (rawName &&
-        b.patient_name &&
-        b.patient_name.toLowerCase() === rawName.toLowerCase()),
+      samePatient({ ids: [b.patient_id], name: b.patient_name }, who),
   )
 
   // 4. Check Inpatient Discharges
@@ -146,10 +140,7 @@ export function resolvePatientClinicalRecord(
     (d) =>
       `IP-DISC-${d.id}` === rawId ||
       String(d.id) === rawId ||
-      (rawUmr && (d.mrn === rawUmr || d.patientId === rawUmr)) ||
-      (rawName &&
-        d.patientName &&
-        d.patientName.toLowerCase() === rawName.toLowerCase()),
+      samePatient({ ids: [d.mrn, d.patientId], name: d.patientName }, who),
   )
 
   // 5. Prescriptions
@@ -157,8 +148,7 @@ export function resolvePatientClinicalRecord(
   const rxList = allRx.filter(
     (r) =>
       (enc && (r as any).encounterId === enc.id) ||
-      (rawUmr && (r as any).umr === rawUmr) ||
-      (r.patientName && r.patientName.toLowerCase() === rawName.toLowerCase()),
+      samePatient({ ids: [(r as any).umr], name: r.patientName }, who),
   )
 
   // 6. Lab Orders
@@ -166,8 +156,7 @@ export function resolvePatientClinicalRecord(
   const labList = allLabs.filter(
     (l) =>
       (enc && l.encounterId === enc.id) ||
-      (rawUmr && l.umr === rawUmr) ||
-      (l.patientName && l.patientName.toLowerCase() === rawName.toLowerCase()),
+      samePatient({ ids: [l.umr], name: l.patientName }, who),
   )
 
   const age = raw.age || enc?.age || er?.patient_age || bed?.patient_age || "Not recorded"

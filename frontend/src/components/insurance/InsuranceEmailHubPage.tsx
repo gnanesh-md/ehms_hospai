@@ -287,7 +287,7 @@ export default function InsuranceEmailHubPage({
       direction: string
       from: string
       subject: string
-      at: string
+      at: string | null
       action: "kept" | "merged_duplicate"
       matchedWithId?: string
     }> = []
@@ -503,7 +503,7 @@ export default function InsuranceEmailHubPage({
           from: m.from,
           messageId: normMid || m.id,
           id: m.id,
-          at: m.at,
+          at: m.at ?? undefined,
         }
         const existing = (claim.mails || []).find((cm) => areEmailsDuplicate(cm, candidate))
         if (existing) {

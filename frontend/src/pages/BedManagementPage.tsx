@@ -875,17 +875,21 @@ export default function BedManagementPage({
       setPatientResults([])
       return
     }
+    let cancelled = false
     const handle = setTimeout(async () => {
       try {
         const data = await apiFetch<{ patients: Patient[] }>(
           `/api/patients?q=${encodeURIComponent(patientQuery.trim())}`,
         )
-        setPatientResults((data.patients || []).slice(0, 8))
+        if (!cancelled) setPatientResults((data.patients || []).slice(0, 8))
       } catch {
-        setPatientResults([])
+        if (!cancelled) setPatientResults([])
       }
     }, 120)
-    return () => clearTimeout(handle)
+    return () => {
+      cancelled = true
+      clearTimeout(handle)
+    }
   }, [patientQuery])
 
   const resetSelection = () => {
@@ -1697,7 +1701,7 @@ export default function BedManagementPage({
           />
           {activeView === "bed_board" && (
             <Button
-              variant="outline"
+              variant="secondary"
               onClick={() => setCustomizeWardsOpen(true)}
               className="font-semibold flex items-center gap-1.5"
               title="Customize Ward & ICU Unit Names"

@@ -55,7 +55,7 @@ export interface ReconstructedElement {
   fieldKey?: string // e.g. "patient_name", "mrn", "findings", "impression"
   fieldLabel?: string
   fontSize?: number // in pt
-  fontWeight?: "normal" | "bold" | "600" | "700"
+  fontWeight?: "normal" | "bold" | "600" | "700" | "800"
   fontStyle?: "normal" | "italic"
   fontFamily?: string
   textAlign?: "left" | "center" | "right" | "justify"

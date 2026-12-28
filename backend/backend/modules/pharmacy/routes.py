@@ -275,12 +275,15 @@ def create_prescription():
     else:
         medicines_json = __import__("json").dumps(medicines_json)
     from utils.database import get_patient, add_visit_charge_to_invoice, create_pharmacy_prescription, get_connection
+    from utils.database import send_visit_prescription, set_pharmacy_prescription_invoice
 
     hospital_id = current_hospital_id()
     if not get_patient(patient_id, hospital_id=hospital_id):
         return jsonify({"error": "Patient not found"}), 404
 
     visit = None
+    appointment = None
+    cleared = False
     if str(appointment_id or "").isdigit():
         with get_connection(autocommit=True) as conn:
             cur = conn.cursor()
@@ -314,6 +317,7 @@ def create_prescription():
                             ok, why, detail = False, "medicine_not_checked", missing
                         else:
                             current_app.logger.warning("SmartRx clearance: %s not among the evaluated medicines (patient %s)", missing, patient_id)
+            cleared = ok
             if not ok:
                 if gate == "enforce":
                     body = {"error": "smartrx_clearance_required", "reason": why,
@@ -323,8 +327,18 @@ def create_prescription():
                     return jsonify(body), 409
                 current_app.logger.warning("SmartRx clearance missing (%s) for patient %s; mode=warn", why, patient_id)
 
+    username = g.current_user.get("username")
     invoice_id = None
     invoice_no = None
+    # A visit's prescription is claimed first and charged second, so a repeated send neither queues nor bills it twice.
+    pid = None
+    if appointment and not doc_id:
+        pid, newly_sent, invoice_id = send_visit_prescription(
+            hospital_id, appointment_id, patient_id, username, medicines_json,
+            encounter_id=encounter_id or visit, smartrx_checked=cleared,
+        )
+        if not newly_sent:
+            return jsonify({"prescription_id": pid, "invoice_id": invoice_id, "invoice_no": None, "already_sent": True})
     if appointment_id is not None and isinstance(parsed_meds, list):
         charge_items = []
         for m in parsed_meds:
@@ -351,17 +365,20 @@ def create_prescription():
                 invoice_id = inv_info["invoice_id"]
                 invoice_no = inv_info["invoice_no"]
 
-    username = g.current_user.get("username")
-    pid = create_pharmacy_prescription(
-        hospital_id=hospital_id,
-        patient_id=patient_id,
-        doctor_username=username,
-        medicines_json=medicines_json,
-        doc_id=doc_id,
-        appointment_id=appointment_id,
-        encounter_id=encounter_id,
-        invoice_id=invoice_id,
-    )
+    if pid is not None:
+        if invoice_id:
+            set_pharmacy_prescription_invoice(hospital_id, pid, invoice_id)
+    else:
+        pid = create_pharmacy_prescription(
+            hospital_id=hospital_id,
+            patient_id=patient_id,
+            doctor_username=username,
+            medicines_json=medicines_json,
+            doc_id=doc_id,
+            appointment_id=appointment_id,
+            encounter_id=encounter_id,
+            invoice_id=invoice_id,
+        )
     return jsonify({"prescription_id": pid, "invoice_id": invoice_id, "invoice_no": invoice_no})
 
 
@@ -378,11 +395,7 @@ def list_prescriptions():
 @require_permissions("pharmacy.prescriptions.write")
 def verify_prescription(prescription_id):
     import json
-    from utils.database import (
-        get_pharmacy_prescription,
-        verify_pharmacy_prescription,
-        add_visit_charge_to_invoice,
-    )
+    from utils.database import charge_and_verify_prescription, get_pharmacy_prescription
 
     hospital_id = current_hospital_id()
     presc = get_pharmacy_prescription(hospital_id, prescription_id)
@@ -397,41 +410,16 @@ def verify_prescription(prescription_id):
         except Exception:
             medicines = []
 
-    invoice_id = presc.get("invoice_id")
-    invoice_no = None
-    if presc.get("appointment_id") is not None and isinstance(medicines, list):
-        charge_items = []
-        for med in medicines:
-            if not isinstance(med, dict):
-                continue
-            qty = max(1, int(med.get("quantity", 1) or 1))
-            price = float(med.get("unit_price", 0) or 0)
-            if price > 0:
-                charge_items.append({
-                    "description": med.get("name") or med.get("medicineName") or "Medicine",
-                    "category": "Pharmacy",
-                    "quantity": qty,
-                    "unit_price": price,
-                    "total": round(price * qty, 2),
-                })
-        if charge_items:
-            inv_info = add_visit_charge_to_invoice(
-                presc["appointment_id"],
-                charge_items,
-                hospital_id=hospital_id,
-                actor=g.current_user.get("username"),
-            )
-            if inv_info:
-                invoice_id = inv_info["invoice_id"]
-                invoice_no = inv_info["invoice_no"]
-
-    verify_pharmacy_prescription(
+    result = charge_and_verify_prescription(
         hospital_id,
         prescription_id,
-        verified_by=g.current_user.get("username"),
+        medicines,
+        g.current_user.get("username"),
         medicines_json=json.dumps(medicines) if payload.get("medicines") is not None else None,
-        invoice_id=invoice_id,
     )
+    if result is None:
+        return jsonify({"error": "Prescription not found"}), 404
+    invoice_id, invoice_no = result
     return jsonify({"status": "verified", "invoice_id": invoice_id, "invoice_no": invoice_no})
 
 
@@ -441,8 +429,7 @@ def fulfill_prescription(prescription_id):
     from datetime import date
     from utils.database import (
         get_pharmacy_prescription,
-        fulfill_pharmacy_prescription,
-        create_pharmacy_sale,
+        dispense_prescription,
         is_visit_invoice_paid,
     )
     import json
@@ -491,7 +478,6 @@ def fulfill_prescription(prescription_id):
     # the prescription half-dispensed.
     today_iso = date.today().isoformat()
     lines = []
-    batches_record = []
     for med in final_medicines if isinstance(final_medicines, list) else []:
         try:
             qty = int(med.get("quantity", 1))
@@ -504,47 +490,28 @@ def fulfill_prescription(prescription_id):
         expiry_date = str(med.get("expiry_date") or med.get("expiryDate") or "").strip()
         if expiry_date and expiry_date[:10] < today_iso:
             return jsonify({"error": "expired_batch", "message": f"Batch {batch_no or '?'} for {med.get('name', 'medicine')} is expired ({expiry_date})"}), 409
-        batches_record.append({
-            "name": med.get("name", "Unknown"),
+        lines.append({
+            "name": str(med.get("name", "Unknown")),
             "quantity": qty,
+            "unit_price": price,
             "batch_no": batch_no or None,
             "expiry_date": expiry_date or None,
         })
-        lines.append((med, qty, price))
 
-    # Refuse before any sale is written: never dispense more than the unexpired
-    # stock on hand (expired batches do not count), summed per medicine.
-    from utils.database import get_sellable_stock
-
-    wanted = {}
-    for med, qty, _ in lines:
-        key = str(med.get("name", "Unknown")).lower()
-        wanted[key] = (str(med.get("name", "Unknown")), wanted.get(key, (None, 0))[1] + qty)
-    short = []
-    for name, qty in wanted.values():
-        available = get_sellable_stock(hospital_id, name)
-        if qty > available:
-            short.append({"medicine": name, "requested": qty, "available_unexpired": available})
-    if short:
-        return jsonify({"error": "Insufficient unexpired stock", "shortfalls": short}), 409
-
-    for med, qty, price in lines:
-        create_pharmacy_sale(
-            {
-                "patient_id": presc["patient_id"],
-                "medicine_name": med.get("name", "Unknown"),
-                "quantity": qty,
-                "unit_price": price,
-                "prescription_ref": f"OCR-{prescription_id}",
-            },
-            hospital_id=hospital_id,
-        )
-
-    fulfill_pharmacy_prescription(
+    # The stock check, the sales and the status change happen together under a lock, so a repeated or simultaneous
+    # request dispenses once and two prescriptions cannot take the same units.
+    outcome, short = dispense_prescription(
         hospital_id,
         prescription_id,
+        lines,
         dispensed_by=g.current_user.get("username"),
         patient_check_code=patient_check,
-        dispensed_batches_json=json.dumps(batches_record),
     )
+    if outcome == "not_found":
+        return jsonify({"error": "Prescription not found"}), 404
+    if outcome == "already_fulfilled":
+        return jsonify({"error": "Already fulfilled"}), 400
+    if outcome == "short":
+        return jsonify({"error": "Insufficient unexpired stock", "shortfalls": short}), 409
+    batches_record = [{k: line[k] for k in ("name", "quantity", "batch_no", "expiry_date")} for line in lines]
     return jsonify({"status": "ok", "dispensed_batches": batches_record})

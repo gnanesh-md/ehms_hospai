@@ -29,6 +29,8 @@ export interface BedRecord {
   allocation_id: number | null
 
   admission_id: number | null
+  /** Read by billing when present; the bed list endpoint does not send it today. */
+  encounter_id?: number | string | null
 
   allocated_at: string | null
 

@@ -221,6 +221,25 @@ export function deriveSafetyChecks(
         ? `Reviewed: ${[hasLabs ? "labs" : "", vitalsSent.length ? `vitals (${vitalsSent.join(", ").replace(/_/g, " ")})` : ""].filter(Boolean).join(" and ") || "recorded vitals"}`
         : "No relevant vitals or lab values recorded"
 
+  // Why a check is incomplete, named: an unidentified medicine, a missing patient fact and a missing approved rule call for
+  // different actions, and none of them means the medicine is safe.
+  const unidentified = (result.items || []).filter((i) => !i.matched).map((i) => i.input)
+  const withoutRule = (area: string) => (result.items || []).filter((i) => i.matched && !i.rule_coverage?.checked?.includes(area)).map((i) => i.input)
+  const listed = (names: string[]) => (names.length ? ` for ${names.join(", ")}` : "")
+  const doseReason = unidentified.length
+    ? `Medicine identity unresolved: ${unidentified.join(", ")}`
+    : childWithoutWeight
+      ? "Patient weight required: weight-based dosing was not checked"
+      : doseMissing
+        ? `Dose not assessed: ${notEval.find((n) => n.toLowerCase().includes("dose"))}`
+        : `Approved dose rule unavailable${listed(withoutRule("dose_limit"))}`
+  const interactionReason = unidentified.length
+    ? `Interaction assessment incomplete: ${unidentified.join(", ")} not identified`
+    : "Interaction assessment incomplete: no approved interaction rule covers these medicines"
+  const renalReason = renalUnknown
+    ? "Renal assessment incomplete: kidney function (eGFR/creatinine) not recorded"
+    : `Approved renal rule unavailable${listed(withoutRule("renal"))}`
+
   const base: Omit<SafetyCheckItem, "rationale" | "evidence" | "remediations" | "alertIds">[] = [
     {
       id: "drug_interaction",
@@ -230,7 +249,7 @@ export function deriveSafetyChecks(
         ? `${ixAlerts.length} interaction alert(s) detected`
         : ixStatus === "passed"
           ? "No active interaction alerts"
-          : "No interaction rules on file for all items",
+          : interactionReason,
     },
     {
       id: "allergy_screening",
@@ -260,7 +279,7 @@ export function deriveSafetyChecks(
         ? `${doseAlerts.length} dosing alert(s) detected`
         : doseStatus === "passed"
           ? "Within configured dose limits"
-          : "Insufficient dosing data or no rule on file",
+          : doseReason,
     },
     {
       id: "age_based_safety",
@@ -280,7 +299,7 @@ export function deriveSafetyChecks(
         ? `${renalAlerts.length} renal alert(s) (eGFR ${ctx.egfr ?? snapshot?.egfr ?? "?"})`
         : renalStatus === "passed"
           ? `Checked against eGFR ${ctx.egfr ?? snapshot?.egfr}`
-          : "Kidney function (eGFR/creatinine) or renal rule missing",
+          : renalReason,
     },
     {
       id: "hepatic_safety",

@@ -79,6 +79,11 @@ Accepted, for your decision:
 - `evaluation_log` keeps the patient identifier: use the retention tool and restrict direct database access.
 - The panel is covered by rendering tests and a visual check in a real browser (`frontend/tests/preview/`), but there is no automated end-to-end test of the whole portal workflow.
 
+## Importing one ICMR, WHO or NICE document by hand
+
+`python smartrx_pipeline/ingest_document.py --help` — stores the file's source address, version, dates, licence and hash, indexes its pages
+and stages them as draft reference evidence. It does not fetch anything and approves nothing.
+
 ## Adding sources, and the doctor-workspace alert panel
 ```
 python smartrx_pipeline/fetch_source.py smartrx_data/source_manifest_2026-11_india.csv --dry-run   # then without --dry-run

@@ -174,7 +174,7 @@ def get_profile(hospital_id, patient_id):
         vitals = _vitals(cur, pid)
         rx_rows = _all(cur, "SELECT id, status, doctor_username, medicines_json, created_at, fulfilled_at FROM pharmacy_prescriptions "
                             "WHERE hospital_id = ? AND patient_id = ? ORDER BY created_at DESC LIMIT 10", (hospital_id, pid))
-        investigations = _all(cur, "SELECT id, test_name, doctor_name, created_at, order_status, status, reported_at, department FROM diagnostics WHERE hospital_id = ? AND patient_id = ? "
+        investigations = _all(cur, "SELECT id, test_name, doctor_name, created_at, order_status, status, reported_at, order_type FROM diagnostics WHERE hospital_id = ? AND patient_id = ? "
                                    + ("AND deleted_at IS NULL " if _has_col(cur, "diagnostics", "deleted_at") else "")
                                    + "ORDER BY created_at DESC LIMIT 10", (hospital_id, pid))
         documents = _all(cur, "SELECT id, doc_type, file_name, mime_type, created_at, (ocr_text IS NOT NULL AND ocr_text <> '') AS ocr_extracted "
@@ -191,8 +191,6 @@ def get_profile(hospital_id, patient_id):
                          "WHERE hospital_id = ? AND patient_id = ? " + live("bed_allocations") + "ORDER BY allocated_at DESC NULLS LAST LIMIT 5", (hospital_id, pid))
         er_visits = _all(cur, "SELECT id, visit_no, arrival_at, status, arrival_mode, condition_at_arrival, assigned_doctor_name, assigned_specialty FROM er_visits "
                               "WHERE hospital_id = ? AND patient_id = ? " + live("er_visits") + "ORDER BY arrival_at DESC LIMIT 10", (hospital_id, pid))
-        lab_orders = _all(cur, "SELECT id, order_no, encounter_type, priority, status, clinical_indication, created_at FROM diag_orders "
-                               "WHERE patient_id = ? ORDER BY created_at DESC LIMIT 10", (pid,))
         journeys = _all(cur, "SELECT id, template_key, template_version, state, started_at, state_reason, assigned_to FROM care_journey_instances "
                              "WHERE hospital_id = ? AND patient_id = ? ORDER BY id DESC LIMIT 5", (hospital_id, pid))
         checkpoints = _all(cur, "SELECT id, journey_id, checkpoint_key, label, action_type, due_at, status, task_id FROM care_checkpoints "
@@ -250,7 +248,6 @@ def get_profile(hospital_id, patient_id):
         ("surgeries", surgeries, "surgery", "surgery"),
         ("beds", beds, "beds", "bed_allocation"),
         ("er_visits", er_visits, "emergency", "er_visit"),
-        ("lab_orders", lab_orders, "laboratory", "lab_order"),
     ):
         for r in rows:
             r.update(_source(mod, rtype, r["id"]))
@@ -309,7 +306,6 @@ def get_profile(hospital_id, patient_id):
         "surgeries": surgeries,
         "beds": beds,
         "er_visits": er_visits,
-        "lab_orders": lab_orders,
         "admissions": admissions,
         "encounters": encounters,
         "appointments": appointments,

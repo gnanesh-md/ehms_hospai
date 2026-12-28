@@ -398,16 +398,16 @@ def stage_hospital_protocol(
     )
 
 
-def _sync_local_guideline_jurisdiction(cur, source_id: str, jurisdiction_filter: str, *, limit: int = 2000, offset: int = 0) -> int:
+def _sync_local_guidelines(cur, source_id: str, publisher_pattern: str, *, limit: int = 2000, offset: int = 0) -> int:
     """Index existing verified guideline passages from smartrx.guideline_passage into clinical_evidence_record (draft)."""
     cur.execute(
         """SELECT p.source_id, s.source_name, s.version_or_date, p.page, p.text, s.jurisdiction
            FROM smartrx.guideline_passage p
            JOIN smartrx.guideline_source s ON s.source_id = p.source_id
-           WHERE s.jurisdiction = %s AND p.method <> 'ocr' AND LENGTH(p.text) > 80
+           WHERE s.publisher ~* %s AND p.method <> 'ocr' AND LENGTH(p.text) > 80
            ORDER BY p.source_id, p.page
            LIMIT %s OFFSET %s""",
-        (jurisdiction_filter, limit, offset),
+        (publisher_pattern, limit, offset),
     )
     staged = 0
     for sid, sname, ver, pg, txt, jur in cur.fetchall():
@@ -419,7 +419,7 @@ def _sync_local_guideline_jurisdiction(cur, source_id: str, jurisdiction_filter:
             section_or_page=f"p.{pg}",
             supporting_text=" ".join(txt.split())[:1200],
             evidence_type="guideline",
-            jurisdiction=jur or jurisdiction_filter,
+            jurisdiction=jur,
         )
         staged += 1
     return staged
@@ -526,8 +526,10 @@ def sync_source(cur, source_id: str, *, concepts: list[str] | None = None) -> di
                 errors.append(f"PubMed unavailable for {sanitize_outbound_concept(c)}")
 
     elif adapter_type in ("icmr", "who", "nice"):
-        jur_map = {"icmr": "India", "who": "WHO", "nice": "International"}
-        staged = _sync_local_guideline_jurisdiction(cur, source_id, jur_map[adapter_type])
+        # by who published it: a jurisdiction holds several bodies, and their documents must not be filed under one another
+        publisher = {"icmr": r"\y(ICMR|Indian Council of Medical Research)\y", "who": r"\y(WHO|World Health Organi[sz]ation)\y",
+                     "nice": r"\y(NICE|National Institute for Health and (Care|Clinical) Excellence)\y"}
+        staged = _sync_local_guidelines(cur, source_id, publisher[adapter_type])
 
     elif adapter_type == "smartrx_dataset":
         from .knowledge_service import _ensure_reference_indexes

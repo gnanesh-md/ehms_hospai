@@ -1,4 +1,4 @@
-import { findSymptoms, looksLikeDialogue, splitNote, symptomsNamed, type NoteSection, type SymptomMention } from "./clinicalNote"
+import { findSymptoms, mentionRank, looksLikeDialogue, splitNote, symptomsNamed, type NoteSection, type SymptomMention } from "./clinicalNote"
 import { contextConflicts, describeReaction, findClaimedDemographics, findCurrentMedicines, findDrugReactions, findPastConditions, withoutDrugReactions, type ContextConflict, type DrugReaction } from "./clinicalFacts"
 /**
  * Consultation voice engine: transcription clean-up, speaker separation and the
@@ -23,6 +23,7 @@ import { contextConflicts, describeReaction, findClaimedDemographics, findCurren
 
 import { API_BASE } from "./constants"
 import { getCsrfToken, getHospitalCode } from "./api"
+import { serverPrompt } from "../services/dictation"
 import type { VoiceStyleFeatures, VoiceStyleMatch } from "./voiceStyleAnalyzer"
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -79,6 +80,8 @@ export interface ConsultationNoteSummary {
   historyOfPresentIllness: string
   /** Symptoms the note says the patient does NOT have. A symptom not mentioned at all is treated as not present. */
   deniedSymptoms: string[]
+  /** Symptoms the patient had before and did not say they have now. */
+  historicalSymptoms: string[]
   /** Denials read across a comma ("No fever, cough"): recorded as absent, but the doctor should confirm them. */
   symptomsToConfirm: string[]
   allergiesMentioned: string[]
@@ -137,19 +140,35 @@ export const WHISPER_LANGUAGES = [
   { code: "ur", label: "Urdu (اردو)" },
 ]
 
+export interface WhisperSegment {
+  start: number
+  end: number
+  text: string
+}
+
+export interface WhisperTranscriptionResult {
+  text: string
+  language?: string
+  languageProbability?: number
+  segments: WhisperSegment[]
+}
+
 /**
- * Transcribes audio recordings using Whisper Large V3 multilingual speech-to-text API.
+ * Transcribes audio recordings using Whisper Large V3 multilingual speech-to-text API,
+ * returning both the full transcript and timestamped segments for consultation diarization.
  */
-export async function transcribeAudioWithWhisper(
+export async function transcribeConsultationWithWhisper(
   blob: Blob,
   language: string = "auto",
-): Promise<string> {
+): Promise<WhisperTranscriptionResult> {
   const formData = new FormData()
   formData.append("file", blob, "doctor-consultation.webm")
-  if (language && language !== "auto") {
-    formData.append("language", language)
-  }
+  formData.append("language", language || "auto")
   formData.append("model", "whisper-large-v3")
+  const prompt = serverPrompt()
+  if (prompt) {
+    formData.append("prompt", prompt)
+  }
 
   const csrfToken = getCsrfToken()
   const response = await fetch(`${API_BASE}/api/ai/transcribe`, {
@@ -166,7 +185,32 @@ export async function transcribeAudioWithWhisper(
   if (!response.ok) {
     throw new Error(payload.error || "Failed to transcribe recording with Whisper Large V3.")
   }
-  return payload.text || ""
+  const segments: WhisperSegment[] = Array.isArray(payload.segments)
+    ? payload.segments
+        .map((s: any) => ({
+          start: Number(s?.start) || 0,
+          end: Number(s?.end) || 0,
+          text: String(s?.text || "").trim(),
+        }))
+        .filter((s: WhisperSegment) => Boolean(s.text))
+    : []
+  return {
+    text: String(payload.text || ""),
+    language: payload.language ? String(payload.language) : undefined,
+    languageProbability: typeof payload.language_probability === "number" ? payload.language_probability : undefined,
+    segments,
+  }
+}
+
+/**
+ * Transcribes audio recordings using Whisper Large V3 multilingual speech-to-text API.
+ */
+export async function transcribeAudioWithWhisper(
+  blob: Blob,
+  language: string = "auto",
+): Promise<string> {
+  const res = await transcribeConsultationWithWhisper(blob, language)
+  return res.text
 }
 
 // ── Multi-lingual medical phonetic & terminology normalisation ───────────────
@@ -762,6 +806,38 @@ export function noteToTurns(text: string): TranscriptTurn[] {
   return turns
 }
 
+/**
+ * Turns timestamped Whisper segments into consultation turns, using real inter-segment
+ * silence gaps (>= 0.7s) and sentence boundaries to separate doctor & patient speech.
+ */
+export function diarizeWhisperSegments(
+  segments: WhisperSegment[],
+  elapsedOffsetSec: number = 0,
+  cleanFn: (raw: string) => string = (s) => s,
+): TranscriptTurn[] {
+  const turns: TranscriptTurn[] = []
+  let prevEnd = 0
+  for (const seg of segments) {
+    const cleaned = (cleanFn(seg.text) || seg.text).trim()
+    if (!cleaned) continue
+    const gapSec = turns.length > 0 ? Math.max(0, seg.start - prevEnd) : 0
+    const pieces = cleaned
+      .split(/(?<=[.?!])\s+(?=[A-Z\u0900-\u097F\u0C00-\u0C7F])/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    pieces.forEach((piece, idx) => {
+      const prevSpeaker = idx === 0 && gapSec >= 0.7 ? undefined : turns[turns.length - 1]?.speaker
+      const turn = buildTurn(piece, {
+        atMs: Math.round((elapsedOffsetSec + seg.start) * 1000),
+        previousSpeaker: prevSpeaker,
+      })
+      if (turn) turns.push(turn)
+    })
+    prevEnd = Math.max(prevEnd, seg.end)
+  }
+  return turns
+}
+
 /** A pasted consultation: a conversation (speaker labels or questions) is split by speaker, a written note by its parts. */
 export function parsePastedConsultation(text: string): TranscriptTurn[] {
   return looksLikeDialogue(text) ? diarizeTranscript(text) : noteToTurns(text)
@@ -862,7 +938,7 @@ function collectSymptoms(turns: TranscriptTurn[]): SymptomMention[] {
   const found = new Map<string, SymptomMention>()
   const add = (m: SymptomMention) => {
     const earlier = found.get(m.term)
-    if (!earlier || (earlier.negated && !m.negated) || (earlier.negated && earlier.inferred && m.negated && !m.inferred)) found.set(m.term, m)
+    if (!earlier || mentionRank(m) > mentionRank(earlier) || (earlier.negated && earlier.inferred && m.negated && !m.inferred)) found.set(m.term, m)
   }
   turns.forEach((turn, i) => {
     if (turn.speaker === "patient") {
@@ -905,7 +981,8 @@ export function summariseConsultation(
   // Symptoms, with whether the patient has them. A symptom that is not mentioned is treated as not present; "no chest pain" is
   // recorded as a denial and never as a complaint.
   const mentions = collectSymptoms(turns)
-  const present = mentions.filter((m) => !m.negated)
+  const present = mentions.filter((m) => !m.negated && !m.historical)
+  const historicalSymptoms = mentions.filter((m) => m.historical).map((m) => m.term)
   const symptoms: RecognisedSymptom[] = present.map((m) => ({
     term: m.term,
     saidAs: firstSentence(m.saidAs),
@@ -959,9 +1036,9 @@ export function summariseConsultation(
   const assessment = sectionText("diagnosis").join(" ") || assessmentSentence || ""
   if (assessmentSentence) claimed.add(assessmentSentence)
 
-  const followUpSentence = statements.find((part) => FOLLOWUP_RE.test(part))
-  const followUp = sectionText("followup").join(" ") || followUpSentence || ""
-  if (followUpSentence) claimed.add(followUpSentence)
+  const followUpSentences = unique(statements.filter((part) => FOLLOWUP_RE.test(part)))
+  const followUp = sectionText("followup").join(" ") || followUpSentences.join(" ")
+  followUpSentences.forEach((part) => claimed.add(part))
 
   const doctorObservations = unique([
     ...sectionText("exam"),
@@ -1049,6 +1126,7 @@ export function summariseConsultation(
     chiefComplaint,
     historyOfPresentIllness,
     deniedSymptoms,
+    historicalSymptoms,
     symptomsToConfirm,
     allergiesMentioned: unique([...sectionText("allergy"), ...drugReactions.map(describeReaction)]),
     pastHistory: unique([...sectionText("history"), ...pastConditions]),

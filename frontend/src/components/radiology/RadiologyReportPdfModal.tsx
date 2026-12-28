@@ -1,3 +1,4 @@
+import { onlyPatientNamed } from "../../lib/patientMatch"
 import React, { useState, useRef } from "react"
 import { ExtendedRadiologyRecord, RadiologyWorkflowDb } from "../../services/radiologyWorkflowDb"
 import { RadiologyStudyRecord } from "../../services/billingDb"
@@ -35,7 +36,7 @@ export default function RadiologyReportPdfModal({
 
   const matchedPatient = study.umr
     ? db.getPatients().find((p) => p.umr === study.umr)
-    : db.getPatients().find((p) => p.name.trim().toLowerCase() === (study.patient || "").trim().toLowerCase())
+    : onlyPatientNamed(study.patient, db.getPatients(), (p) => p.name, (p) => p.umr)
   const matchedEncounter = study.encounterId
     ? db.getEncounterById(study.encounterId)
     : (matchedPatient ? db.getEncountersForPatient(matchedPatient.umr)[0] : undefined)
@@ -48,7 +49,7 @@ export default function RadiologyReportPdfModal({
   )
   const reconstructedDoc = existingRepRecord?.reconstructedDocumentSnapshot || matchedTemplate?.reconstructedDocument
 
-  const wfStudy = RadiologyWorkflowDb.getStudyById(study.id) || (study.accessionNo ? RadiologyWorkflowDb.getStudyByAccession(study.accessionNo) : undefined)
+  const wfStudy = RadiologyWorkflowDb.getStudyById(study.id) || (study.accessionNo ? RadiologyWorkflowDb.getStudyById(study.accessionNo) : undefined)
   const repRecord = existingRepRecord || (wfStudy?.id ? RadiologyTemplateDatabase.getReportByStudyId(wfStudy.id) : undefined)
 
   const wfFindings = wfStudy?.findings && wfStudy.findings.length > 0 ? wfStudy.findings : []
@@ -81,11 +82,11 @@ export default function RadiologyReportPdfModal({
     })
   }
 
-  const effectiveFindings = study.findings && study.findings.length > 0
+  const effectiveFindings: string[] = study.findings && study.findings.length > 0
     ? (Array.isArray(study.findings) ? study.findings : [String(study.findings)])
     : (findingsListFromFields.length > 0 ? findingsListFromFields : (wfFindings.length > 0 ? wfFindings : repFindings))
 
-  const effectiveImpression = study.impression && study.impression.length > 0
+  const effectiveImpression: string[] = study.impression && study.impression.length > 0
     ? (Array.isArray(study.impression) ? study.impression : [String(study.impression)])
     : (impressionFromFields.length > 0 ? impressionFromFields : (wfImpression.length > 0 ? wfImpression : repImpression))
 

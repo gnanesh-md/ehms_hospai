@@ -2,7 +2,11 @@ import { useEffect, useMemo, useState } from "react"
 import { BillingDatabase } from "../../services/billingDb"
 import { placeInvestigations, placePrescription, type Orderable } from "../../services/ipOrders"
 import type { IpCase } from "../../services/ipCare"
-import type { DoctorAccount } from "../../services/doctorPortalDb"
+import type { DoctorAccount, ParsedLabTest } from "../../services/doctorPortalDb"
+import { resolveInvestigation } from "../../services/investigationResolution"
+import { findTestDefinition } from "../laboratory/labCatalogueSchema"
+import { isRadiologyTest } from "../../utils/testClassifier"
+import { InvestigationStatusLine } from "../doctor/InvestigationStatusLine"
 import DictationTextarea from "../voice/DictationTextarea"
 import DictationInput from "../voice/DictationInput"
 
@@ -43,6 +47,30 @@ export function InvestigationOrder({ ipCase, doctor, onDone }: { ipCase: IpCase;
     if (t.length < 2) return []
     return catalogue.filter((x) => !picked.some((p) => p.name === x.name) && (x.name.toLowerCase().includes(t) || x.group.toLowerCase().includes(t))).slice(0, 12)
   }, [q, catalogue, picked])
+
+  const known = useMemo(() => catalogue.map((t) => ({ name: t.name, code: t.code, category: t.kind, aliases: t.aliases, price: t.price })), [catalogue])
+  const resolved = picked.map((p) =>
+    resolveInvestigation(
+      { name: p.name, category: p.kind === "Radiology" ? "Radiology" : "Pathology", urgency, price: p.price, unpriced: p.unpriced } as ParsedLabTest,
+      known,
+      (name) => findTestDefinition(name)?.name,
+    ),
+  )
+  const waiting = resolved.filter((r) => r.blocked).length
+
+  const change = (index: number, test: ParsedLabTest) =>
+    setPicked((list) =>
+      list.map((p, i) =>
+        i === index ? { ...p, name: test.name, kind: test.category === "Radiology" ? "Radiology" : "Laboratory", price: test.price ?? 0, unpriced: test.unpriced } : p,
+      ),
+    )
+
+  const addAsWritten = () => {
+    const name = q.trim()
+    if (!name || picked.some((p) => p.name.toLowerCase() === name.toLowerCase())) return
+    setPicked((p) => [...p, { name, kind: isRadiologyTest(name) ? "Radiology" : "Laboratory", group: "", price: 0 }])
+    setQ("")
+  }
 
   const place = () => {
     setErr("")
@@ -86,15 +114,23 @@ export function InvestigationOrder({ ipCase, doctor, onDone }: { ipCase: IpCase;
           ))}
         </div>
       )}
+      {q.trim().length >= 2 && !matches.some((m) => m.name.toLowerCase() === q.trim().toLowerCase()) && (
+        <button type="button" onClick={addAsWritten} className="text-[12px] font-semibold text-blue-800 cursor-pointer hover:underline">
+          Add “{q.trim()}” as typed
+        </button>
+      )}
       {picked.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {picked.map((p) => (
-            <span key={p.name} className="inline-flex items-center gap-1.5 px-2 py-1 bg-blue-50 border border-blue-200 text-[12px]">
-              {p.name} <span className="text-slate-500 font-mono">{inr(p.price)}</span>
-              <button type="button" onClick={() => setPicked((x) => x.filter((y) => y.name !== p.name))} className="text-slate-500 hover:text-red-600 cursor-pointer" aria-label={`Remove ${p.name}`}>
-                ✕
-              </button>
-            </span>
+        <div className="space-y-1">
+          {picked.map((p, i) => (
+            <div key={`${p.name}-${i}`} className="px-2 py-1 bg-blue-50 border border-blue-200 text-[12px]">
+              <div className="flex items-center gap-1.5">
+                {p.name} <span className="text-slate-500 font-mono">{inr(p.price)}</span>
+                <button type="button" onClick={() => setPicked((x) => x.filter((_, j) => j !== i))} className="ml-auto text-slate-500 hover:text-red-600 cursor-pointer" aria-label={`Remove ${p.name}`}>
+                  ✕
+                </button>
+              </div>
+              <InvestigationStatusLine resolved={resolved[i]} onChange={(test) => change(i, test)} />
+            </div>
           ))}
         </div>
       )}
@@ -104,9 +140,10 @@ export function InvestigationOrder({ ipCase, doctor, onDone }: { ipCase: IpCase;
           <option>Routine</option>
           <option>STAT</option>
         </select>
-        <button type="button" disabled={busy || !picked.length} onClick={place} className="h-8 px-4 bg-[#1B4FD8] text-white text-[12.5px] font-bold disabled:opacity-40 cursor-pointer">
+        <button type="button" disabled={busy || !picked.length || waiting > 0} onClick={place} className="h-8 px-4 bg-[#1B4FD8] text-white text-[12.5px] font-bold disabled:opacity-40 cursor-pointer">
           Place order{picked.length ? ` (${picked.length})` : ""}
         </button>
+        {waiting > 0 && <span className="text-[12.5px] text-amber-800">{waiting} test{waiting > 1 ? "s need" : " needs"} your choice first.</span>}
         {err && <span className="text-[12.5px] text-red-700">{err}</span>}
       </div>
     </div>

@@ -54,11 +54,13 @@ class WhisperTranscriptionProvider:
             )
         return self._model
 
-    def transcribe(self, file_bytes, filename=None, language=None, prompt=None):
+    def transcribe_detailed(self, file_bytes, filename=None, language=None, prompt=None):
         model = self._get_model()
         # The hospital's own drug / test names, sent by the web app: Whisper spells a name it has just been told
         # far more reliably than one it has to guess. Capped, because the prompt eats the model's context.
         initial_prompt = (prompt or "").strip()[:600] or None
+        raw_lang = (language or "").strip().lower()
+        effective_lang = None if raw_lang == "auto" else (raw_lang or WHISPER_DEFAULT_LANGUAGE)
         suffix = os.path.splitext(filename or "")[1] or ".webm"
         # faster-whisper reads from a path (it shells out to ffmpeg via
         # av/PyAV internally for decoding), so the uploaded bytes -- whatever
@@ -67,16 +69,17 @@ class WhisperTranscriptionProvider:
         with tempfile.NamedTemporaryFile(suffix=suffix, delete=True) as tmp:
             tmp.write(file_bytes)
             tmp.flush()
-            segments, _info = model.transcribe(
+            segments_iter, info = model.transcribe(
                 tmp.name,
                 beam_size=5,
-                language=language or WHISPER_DEFAULT_LANGUAGE,
+                language=effective_lang,
                 # Strips leading/trailing silence and dead air mid-recording
                 # (very common on a doctor's phone/laptop mic) that otherwise
                 # gets mis-transcribed as hallucinated words -- particularly
                 # bad on lower-resource languages where the model has less
                 # to anchor a confident "silence" prediction on.
                 vad_filter=True,
+                vad_parameters={"min_silence_duration_ms": 400},
                 # Off by default: without this, one bad early guess (wrong
                 # word, wrong language drift) can bias every later segment
                 # in the same recording to keep repeating it.
@@ -85,4 +88,22 @@ class WhisperTranscriptionProvider:
                 # deterministic output: a clinical note must not change between two runs of the same audio
                 temperature=0.0,
             )
-            return " ".join(segment.text.strip() for segment in segments).strip()
+            seg_list = []
+            for seg in segments_iter:
+                txt = (seg.text or "").strip()
+                if not txt:
+                    continue
+                seg_list.append({
+                    "start": round(float(seg.start), 2),
+                    "end": round(float(seg.end), 2),
+                    "text": txt,
+                })
+            return {
+                "text": " ".join(s["text"] for s in seg_list).strip(),
+                "language": getattr(info, "language", effective_lang) or WHISPER_DEFAULT_LANGUAGE,
+                "language_probability": round(float(getattr(info, "language_probability", 0.0) or 0.0), 3),
+                "segments": seg_list,
+            }
+
+    def transcribe(self, file_bytes, filename=None, language=None, prompt=None):
+        return self.transcribe_detailed(file_bytes, filename=filename, language=language, prompt=prompt)["text"]

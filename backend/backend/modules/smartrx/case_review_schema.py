@@ -113,6 +113,13 @@ class InvestigationOut(_Row):
     reason: Annotated[str, _text(200)] = ""
 
 
+class InvestigationReviewOut(_Row):
+    test: Annotated[str, _text(120)]
+    assessment: Annotated[str, _enum(("supported", "requires_review", "insufficient_evidence"), "insufficient_evidence")] = "insufficient_evidence"
+    reason: Annotated[str, _text(240)] = ""
+    evidence: Ids = []
+
+
 def items(model, rows, limit):
     """The valid items of a list from the model; a malformed one is skipped on its own."""
     out = []

@@ -53,6 +53,7 @@ let docBroadcast: BroadcastChannel | null = null
 if (typeof window !== "undefined" && "BroadcastChannel" in window) {
   try {
     docBroadcast = new BroadcastChannel(DOCTOR_BROADCAST_CHANNEL)
+    ;(docBroadcast as { unref?: () => void }).unref?.() // under Node (tests) an open channel must not keep the process running
     docBroadcast.onmessage = (e) => {
       if (e.data?.type === "doctor_master_updated") {
         window.dispatchEvent(new Event("doctor_master_updated"))

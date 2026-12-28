@@ -1,3 +1,4 @@
+import { hasSponsor } from "../../lib/payer"
 import React, { useState, useEffect, useMemo } from "react"
 import {
   ArrowLeft,
@@ -408,7 +409,7 @@ export default function InsuranceIntakeView({
       const billedToInsurance = BillingDatabase.getClaims().filter(
         (b) =>
           Boolean(b.tpa?.billedAt) ||
-          (Boolean(b.insuranceProvider) && b.insuranceProvider !== "Self-Pay"),
+          hasSponsor(b.insuranceProvider),
       )
       billedToInsurance.forEach((b) => {
         upsertReferred({
@@ -479,8 +480,8 @@ export default function InsuranceIntakeView({
       admission: p.care_type === "IP" ? "Planned Surgical / Medical" : "Outpatient / Cashless",
       admittedOn: (p.created_at || "").slice(0, 10) || new Date().toISOString().slice(0, 10),
       encounterType: p.care_type || "EMR",
-      referralStatus: p.insurance_provider && p.insurance_provider !== "Self-Pay" ? `Insured · ${p.insurance_provider}` : "EMR Record",
-      insurer: p.insurance_provider && p.insurance_provider !== "Self-Pay" ? p.insurance_provider : undefined,
+      referralStatus: hasSponsor(p.insurance_provider) ? `Insured · ${p.insurance_provider}` : "EMR Record",
+      insurer: hasSponsor(p.insurance_provider) ? p.insurance_provider : undefined,
       policy: p.policy_number || undefined,
     }
   }

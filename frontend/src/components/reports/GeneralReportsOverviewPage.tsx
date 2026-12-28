@@ -15,6 +15,7 @@
  * - Recent Hospital Activity Table with quick navigation into individual report modules
  */
 
+import { samePatient } from "../../lib/patientMatch"
 import { helplineText } from "../../services/hospitalContacts"
 import React, { useState, useMemo, useEffect, useRef } from "react"
 import {
@@ -147,9 +148,7 @@ function resolvePatientClinicalDetails(
   const rxList = allRx.filter(
     (r) =>
       (enc && (r as any).encounterId === enc.id) ||
-      (item.umr && (r as any).umr === item.umr) ||
-      (r.patientName &&
-        r.patientName.toLowerCase() === item.patientName.toLowerCase()),
+      samePatient({ ids: [(r as any).umr], name: r.patientName }, { ids: [item.umr], name: item.patientName }),
   )
 
   // 6. Lab Orders
@@ -157,9 +156,7 @@ function resolvePatientClinicalDetails(
   const labList = allLabs.filter(
     (l) =>
       (enc && l.encounterId === enc.id) ||
-      (item.umr && l.umr === item.umr) ||
-      (l.patientName &&
-        l.patientName.toLowerCase() === item.patientName.toLowerCase()),
+      samePatient({ ids: [l.umr], name: l.patientName }, { ids: [item.umr], name: item.patientName }),
   )
 
   // Demographic Info

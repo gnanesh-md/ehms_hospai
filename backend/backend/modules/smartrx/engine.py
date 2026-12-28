@@ -469,8 +469,8 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
         if res.matched and not cov["checked"]:
             return {
                 "verdict": "not_covered",
-                "label": "No rule on file · verify manually",
-                "message": f"'{item['name']}' was recognised, but SmartRx has no safety rule for it (kidney, pregnancy, interactions, maximum dose, liver). "
+                "label": "Approved rule unavailable · verify manually",
+                "message": f"'{item['name']}' was recognised, but SmartRx has no approved safety rule for it (kidney, pregnancy, interactions, maximum dose, liver). "
                            "'No alert' here means nothing was checked, not that it is safe.",
                 "suggestion": "Check dose, interactions and the patient's kidney, liver and pregnancy status yourself, or use the guideline reference below.",
             }
@@ -481,7 +481,7 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
                 "verdict": "okay",
                 "label": "No alerts · partly covered" if gaps else "Okay · No safety alerts",
                 "message": f"'{item['name']}': no alert from the allergy, duplicate and rule checks. Rules exist for: {done}."
-                           + (f" No rule on file for: {gaps}, so those were not checked." if gaps else ""),
+                           + (f" Approved rule unavailable for: {gaps}, so those were not checked." if gaps else ""),
                 "suggestion": "Verify the indication against the diagnosis" + (f" and check {gaps} yourself." if gaps else "."),
             }
         return {

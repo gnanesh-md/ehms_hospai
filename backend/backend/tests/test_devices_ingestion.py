@@ -135,3 +135,18 @@ def test_device_ingest_routes_auth_dedup_and_dead_letter(hospital_one):
         assert any(rd["device_id"] == dev["id"] for rd in list_device_readings(1, limit=20))
     finally:
         delete_device(dev["id"], 1)
+
+
+def test_the_background_poller_finds_pull_devices_without_a_request(hospital_one):
+    """The poller thread has no request, so no hospital: under row-level security it used to find no devices at all."""
+    from modules.devices.store import list_pull_devices_due
+    from utils.database import clear_current_tenant, tenant_scope
+
+    dev, _token = create_device(1, {"device_name": "Pytest Pull Monitor", "device_type": "vitals_monitor", "protocol": "rest_pull",
+                                    "endpoint_url": "http://127.0.0.1:9/vitals"})
+    try:
+        clear_current_tenant()
+        assert any(d["id"] == dev["id"] for d in list_pull_devices_due())
+    finally:
+        with tenant_scope(1):
+            delete_device(dev["id"], 1)

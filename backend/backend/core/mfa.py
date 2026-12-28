@@ -15,8 +15,8 @@ from utils.database import get_connection, tables_exist
 MFA_TOKEN_TTL_SECONDS = 300
 
 
-def ensure_mfa_tables() -> None:
-    with get_connection() as conn:
+def ensure_mfa_tables(owner: bool = False) -> None:
+    with get_connection(admin=owner) as conn:
         cur = conn.cursor()
         if tables_exist(cur, "user_mfa", "user_mfa_recovery_codes"):
             return

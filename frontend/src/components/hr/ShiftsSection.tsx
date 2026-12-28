@@ -516,7 +516,7 @@ function Holidays({ canEdit }: { canEdit: boolean }) {
         <Empty title={`No holidays in ${year}`} />
       ) : (
         <Table head={["Date", "Holiday", "Type", ""]}>
-          {(Array.isArray(list.data) ? list.data : (list.data as any)?.items || []).map((h) => (
+          {((Array.isArray(list.data) ? list.data : (list.data as any)?.items || []) as NonNullable<typeof list.data>).map((h) => (
             <tr key={h.id}>
               <td className="px-4 py-2 whitespace-nowrap">{fmtDate(h.holiday_date)}</td>
               <td className="px-4 py-2">{h.name}</td>
@@ -542,7 +542,7 @@ function Swaps() {
   const list = useHr(() => hr.get<{ id: string; kind: string; status: string; reason: string; work_date: string; requester: string; counterpart: string; created_at: string }[]>("/api/v1/workforce/swaps"), [])
   if (list.loading && !list.data) return <Loading />
   if (list.error) return <ErrorState error={list.error} onRetry={list.reload} />
-  const swapItems = Array.isArray(list.data) ? list.data : ((list.data as any)?.items || [])
+  const swapItems: NonNullable<typeof list.data> = Array.isArray(list.data) ? list.data : ((list.data as any)?.items || [])
   return (
     <Panel title="Swap and replacement requests" actions={<span className="text-[11px] text-[#64748B]">Staff raise these from My HR; decisions are made under Approvals</span>}>
       {!swapItems.length ? (
@@ -572,7 +572,7 @@ function Handovers() {
   const [dept, setDept] = useState("")
   const list = useHr(() => hr.get<{ id: string; work_date: string; notes: string; from_name: string; to_name: string | null; acknowledged_at: string | null; created_at: string }[]>("/api/v1/workforce/handovers", { department_id: dept || undefined }), [dept])
   const [busy, run] = useRun()
-  const handoverItems = Array.isArray(list.data) ? list.data : ((list.data as any)?.items || [])
+  const handoverItems: NonNullable<typeof list.data> = Array.isArray(list.data) ? list.data : ((list.data as any)?.items || [])
   return (
     <Panel
       title="Shift handovers"

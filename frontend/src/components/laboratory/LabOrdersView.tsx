@@ -369,7 +369,7 @@ export default function LabOrdersView({ onOpenReport, onOpenBench, onCollectSamp
                             </span>
                           ) : (
                             <>
-                              {(order.status === "Billed" || order.status === "Awaiting Billing" || order.status === "Ordered" || order.status === "Pending") && (
+                              {(order.status === "Billed" || order.status === "Awaiting Billing" || ["Ordered", "Pending"].includes(order.status)) && (
                                 <button
                                   type="button"
                                   onClick={() => handleDrawSampleAndOpenWorklist(order)}

@@ -19,6 +19,15 @@ def _wait(job_id: str, timeout: float = 3.0):
     return async_review.get_job_status(job_id)
 
 
+def _migrate():
+    """Schema changes are the owner's: under two-role security the runtime role in DATABASE_URL may not create anything."""
+    conn = psycopg2.connect(os.environ.get("DATABASE_ADMIN_URL") or os.environ["DATABASE_URL"])
+    try:
+        migrate.run(conn)
+    finally:
+        conn.close()
+
+
 def test_async_review_fake_down_and_slow_model():
     engine = {"ran": True, "alerts": [{"severity": "critical", "title": "Allergy"}]}
 
@@ -55,8 +64,9 @@ def test_metrics_and_retention_dry_run_and_purge():
     sid = str(uuid.uuid4())
     hid = 999005
     try:
-        migrate.run(conn)
+        _migrate()
         cur = conn.cursor()
+        cur.execute("SELECT set_config('app.current_hospital_id', %s, false)", (str(hid),))     # a direct connection says which hospital it is
         cur.execute(
             """
             INSERT INTO smartrx.ai_review_session

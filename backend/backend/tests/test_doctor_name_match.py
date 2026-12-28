@@ -2,6 +2,7 @@
 import pytest
 
 from tests.test_smartrx_api import owner_cursor  # noqa: F401  (fixture)
+from utils.database import tenant_scope
 
 
 @pytest.fixture
@@ -9,7 +10,8 @@ def doctor(owner_cursor):
     owner_cursor.execute("DELETE FROM doctors WHERE doctor_name = 'Zztestdoc Nametest'")
     owner_cursor.execute("INSERT INTO doctors (doctor_name, username, hospital_id) VALUES ('Zztestdoc Nametest', 'zznametest', 1) RETURNING id")
     doc_id = owner_cursor.fetchone()[0]
-    yield doc_id
+    with tenant_scope(1):      # these call the service directly; a request would already be inside its hospital
+        yield doc_id
     owner_cursor.execute("DELETE FROM doctors WHERE id = %s", (doc_id,))
 
 

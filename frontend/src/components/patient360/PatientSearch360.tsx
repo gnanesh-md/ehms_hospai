@@ -2,6 +2,9 @@ import { Fragment, useState } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { patientPageUrl } from "../patientRecord/patientRecord"
 import { p360, type Row } from "./api"
+import { releasedAt } from "../../lib/releasedResult"
+import { LabOrderDatabase } from "../../services/labOrdersDb"
+import { RadiologyWorkflowDb } from "../../services/radiologyWorkflowDb"
 import { ClinicalTab, CommsTab, ConsentTab, EncountersTab, JourneyTab, MedicationsTab, NewTask, SurveysTab, TimelineTab } from "./PatientWorkspace"
 import TasksView from "./TasksView"
 import { Badge, btnCls, Card, cx, Empty, ErrorBox, errMsg, fmtDate, fmtDateTime, fullName, inputCls, Loading, pretty, Table, useAsync, firstSymptoms } from "./ui"
@@ -615,6 +618,13 @@ function Profile({ patientId, onClose, navigate }: { patientId: string; onClose:
   const { data: raw, error, loading, reload } = useAsync(() => p360.profile(patientId), [patientId])
   // Older backends omit some sections; treat a missing list as empty instead of crashing the page.
   const d = raw ? { ...Object.fromEntries(LISTS.map((k) => [k, []])), ...raw } : null
+  if (d) {
+    // by record number only, then only for the order the release can belong to
+    const id = String(patientId).toUpperCase()
+    const labs = LabOrderDatabase.getOrdersForPatient(patientId)
+    const scans = RadiologyWorkflowDb.getStudies().filter((s) => [s.umr, s.mrn].some((v) => String(v ?? "").toUpperCase() === id))
+    d.investigations = d.investigations.map((x: Row) => ({ ...x, reported_at: x.reported_at || releasedAt(x, labs, scans) || null }))
+  }
 
   if (loading && !d) return <Loading />
   if (error && !d) return <ErrorBox error={error} onRetry={reload} />

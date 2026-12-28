@@ -5658,13 +5658,6 @@ export default function Administration({
                     window.localStorage.setItem("hospai_wiped_clean_slate", "1")
                     toast.success("Entire HMS wiped cleanly — only Admin login remains.")
                   } else {
-                    if (
-                      selectedWipeSubmodules.includes("patients.profiles") ||
-                      selectedWipeSubmodules.includes("opd.appointments") ||
-                      selectedWipeSubmodules.includes("opd.queue_timeline")
-                    ) {
-                      db.resetDatabase()
-                    }
                     if (selectedWipeSubmodules.includes("hr_doctors.staff_logins")) {
                       try {
                         const rawUsers = window.localStorage.getItem("hospai_users_v1")

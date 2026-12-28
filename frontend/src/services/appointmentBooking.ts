@@ -130,8 +130,8 @@ function enqueueIpAdmission(params: {
       IpCare.recordReferral({
         patientId: params.umr,
         patientName: params.patientName,
-        concernDoctorId: doc?.id || null,
-        concernDoctorName: doc?.name || params.doctor || null,
+        concernDoctorId: doc?.id || "",
+        concernDoctorName: doc?.name || params.doctor || "",
         specialty: params.dept,
         reason: params.complaint || "IP Admission booked via Doctor Appointment",
         levelOfCare: "Inpatient General Ward",

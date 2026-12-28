@@ -220,6 +220,39 @@ BEGIN
   RAISE NOTICE 'row-level security enabled on the SmartRx hospital tables';
 END $$;
 
+-- Reviews, decisions, clinical facts and audit trails. Some keep the hospital id as text, so the setting is compared in the column's
+-- own type. The two knowledge-telemetry tables also hold rows with no hospital (installation-wide), which every hospital may use.
+-- smartrx.rule_submission is not here: it is the review workflow for the installation-wide knowledge.
+DO $$
+DECLARE
+  r record;
+  tenant text;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+      ('ai_review_session', false), ('ai_review_decision', false), ('intervention_audit_log', false), ('doctor_decision_log', false),
+      ('hospital_antibiogram', false), ('clinical_fact_version', false), ('clinical_note_audit', false),
+      ('encounter_identity_reconciliation', false), ('knowledge_gap', true), ('knowledge_retrieval_log', true)) AS v(t, shared_rows) LOOP
+    IF to_regclass('smartrx.' || r.t) IS NULL THEN
+      RAISE EXCEPTION 'smartrx.% is missing: apply the SmartRx migrations (python -m utils.bootstrap) before this script', r.t;
+    END IF;
+    SELECT CASE WHEN data_type = 'integer' THEN $e$hospital_id = NULLIF(current_setting('app.current_hospital_id', true), '')::int$e$
+                ELSE $e$hospital_id = NULLIF(current_setting('app.current_hospital_id', true), '')$e$ END
+      INTO tenant FROM information_schema.columns WHERE table_schema = 'smartrx' AND table_name = r.t AND column_name = 'hospital_id';
+    IF r.shared_rows THEN tenant := 'hospital_id IS NULL OR ' || tenant; END IF;
+    EXECUTE format('ALTER TABLE smartrx.%I ENABLE ROW LEVEL SECURITY', r.t);
+    EXECUTE format('ALTER TABLE smartrx.%I FORCE ROW LEVEL SECURITY', r.t);
+    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON smartrx.%I', r.t);
+    EXECUTE format('CREATE POLICY tenant_isolation ON smartrx.%I AS PERMISSIVE FOR ALL TO ehms_app_user USING (%s) WITH CHECK (%s)', r.t, tenant, tenant);
+    EXECUTE format('DROP POLICY IF EXISTS owner_maintenance ON smartrx.%I', r.t);
+    EXECUTE format('CREATE POLICY owner_maintenance ON smartrx.%I AS PERMISSIVE FOR ALL TO ehms_owner USING (true) WITH CHECK (true)', r.t);
+    IF NOT EXISTS (SELECT 1 FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+                    WHERE i.indrelid = ('smartrx.' || r.t)::regclass AND a.attname = 'hospital_id') THEN
+      EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON smartrx.%I (hospital_id)', left('idx_' || r.t || '_hospital', 63), r.t);
+    END IF;
+  END LOOP;
+  RAISE NOTICE 'row-level security enabled on the SmartRx review, decision and audit tables';
+END $$;
+
 \echo '== indexes for the policy'
 -- Every policy filters on hospital_id, so a table without an index that starts with it scans everything to answer even a one-hospital
 -- query. Add one wherever it is missing (the compliance logs index it with their time column in utils/audit_partitions.py).

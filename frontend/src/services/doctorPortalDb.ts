@@ -5,7 +5,8 @@ import {
   getDoctorMaster,
   INITIAL_DOCTOR_MASTER,
   type MasterDoctor,
-} from "./doctorMaster"
+} from "./doctorMaster"
+import { toVisitEvent } from "../lib/timelineModel"
 import { RoleDatabase } from "./roleDb"
 /**
  * Doctor Portal store.
@@ -519,6 +520,10 @@ export interface ParsedLabTest {
   name: string
   category: string
   urgency: "Routine" | "STAT" | string
+  /** The hospital catalogue's price, set when the entry was matched to a catalogue item. */
+  price?: number
+  /** The doctor chose to send it without a price: nothing may price it from its name. */
+  unpriced?: boolean
 }
 
 export interface ConsultationAttachment {
@@ -1119,7 +1124,7 @@ export class DoctorPortalDatabase {
       const res = await apiFetch<{ timeline: VisitTimelineEvent[] }>(
         `/api/op/visits/${encodeURIComponent(String(appointmentId))}/timeline`,
       )
-      return Array.isArray(res?.timeline) ? res.timeline : []
+      return Array.isArray(res?.timeline) ? res.timeline.map(toVisitEvent) : []
     } catch {
       return []
     }

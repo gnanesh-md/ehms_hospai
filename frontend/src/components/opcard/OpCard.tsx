@@ -159,7 +159,7 @@ export function opCardHtml(
       ${registered ? `<div class="since">Patient since ${esc(registered)}</div>` : ""}
       <div class="hint">Show this card at every visit</div>
     </div>
-    ${qr ? `<div class="qr">${qr}<div class="qrcap">Scan for record</div></div>` : `<div class="qr">${qrSvg(publicPatientPageUrl(card.umr), 110)}<div class="qrcap">Scan for record</div></div>`}
+    ${qr ? `<div class="qr">${qr}<div class="qrcap">Scan for record</div></div>` : `<div class="qr">${qrSvg(publicPatientPageUrl(card.umr), { size: 110 })}<div class="qrcap">Scan for record</div></div>`}
   </div>
 </div>
 </body></html>`
@@ -238,9 +238,9 @@ export function useCardLink(
   const fallbackLink = card.umr
     ? publicPatientPageUrl(card.umr, {
         name: card.patientName,
-        phone: card.phone,
-        age: card.age,
-        gender: card.sex,
+        phone: card.phone ?? undefined,
+        age: card.age ?? undefined,
+        gender: card.sex ?? undefined,
       })
     : null
   return {

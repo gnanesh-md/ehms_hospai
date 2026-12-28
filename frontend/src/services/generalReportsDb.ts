@@ -6,6 +6,7 @@
  * chart series, and itemized tables for all 14 hospital report modules.
  */
 
+import { PAYER_NOT_RECORDED } from "../lib/payer"
 import { db, DBOPEncounter, DBPatient } from "./db"
 import { ErDatabase, ErVisitRecord } from "./erDb"
 import { BedDatabase, BedRecord, DischargedPatientRecord } from "./bedDb"
@@ -4895,7 +4896,7 @@ export class GeneralReportsService {
             doctor: c.attendingDoctor || "Attending Physician",
             description: c.carePathway || `${c.department} Services`,
             category: "Hospital Services",
-            payer: c.insuranceProvider || "Self-Pay",
+            payer: c.insuranceProvider || PAYER_NOT_RECORDED,
             sourceType: "Hospital",
           })
         })
@@ -4920,7 +4921,7 @@ export class GeneralReportsService {
           doctor: c.attendingDoctor || "Attending Physician",
           description: c.carePathway || `${c.department} Services`,
           category: "Hospital Services",
-          payer: c.insuranceProvider || "Self-Pay",
+          payer: c.insuranceProvider || PAYER_NOT_RECORDED,
           sourceType: "Hospital",
         })
       }
@@ -4953,7 +4954,7 @@ export class GeneralReportsService {
               .join(", ")
           : "Prescription Medications",
         category: "Pharmacy",
-        payer: b.billType === "Insurance" ? "Corporate/TPA" : "Self-Pay",
+        payer: b.billType === "Insurance" ? "Corporate/TPA" : PAYER_NOT_RECORDED,
         sourceType: "Pharmacy",
       }
     })

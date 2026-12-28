@@ -1,3 +1,5 @@
+import { samePatient } from "../lib/patientMatch"
+import { hasSponsor } from "../lib/payer"
 import { helplineText } from "../services/hospitalContacts"
 import React, { useMemo } from "react"
 
@@ -55,9 +57,8 @@ function resolveInvestigationItems(claim: ClaimRecord): InvoiceItem[] {
     const oUmr = normalizeUmr(o.umr)
     const oEnc = cleanEnc(o.opNumber || o.encounterId)
     return (
-      (oUmr && umr && oUmr === umr) ||
       (oEnc && enc && oEnc === enc) ||
-      (o.patientName && claim.patientName && o.patientName.toLowerCase() === claim.patientName.toLowerCase())
+      samePatient({ ids: [oUmr], name: o.patientName }, { ids: [umr], name: claim.patientName })
     )
   })
 
@@ -65,9 +66,8 @@ function resolveInvestigationItems(claim: ClaimRecord): InvoiceItem[] {
     const sUmr = normalizeUmr(s.umr || (s as any).mrn)
     const sEnc = cleanEnc((s as any).opNumber || s.encounterId)
     return (
-      (sUmr && umr && sUmr === umr) ||
       (sEnc && enc && sEnc === enc) ||
-      (s.patient && claim.patientName && s.patient.toLowerCase() === claim.patientName.toLowerCase())
+      samePatient({ ids: [sUmr], name: s.patient }, { ids: [umr], name: claim.patientName })
     )
   })
 
@@ -290,7 +290,7 @@ export default function HospitalReceiptModal({
   // Payment Rows (Receipt / Payment Details Table)
   const isInsuranceClaim =
     !!claim.tpa?.billedAt ||
-    (!!claim.insuranceProvider && claim.insuranceProvider !== "Self-Pay" && (claim.amountPaid || 0) === 0)
+    (hasSponsor(claim.insuranceProvider) && (claim.amountPaid || 0) === 0)
 
   const paymentsList = useMemo(() => {
     if (claim.payments && claim.payments.length > 0) {
@@ -899,7 +899,7 @@ export default function HospitalReceiptModal({
                         <>
                           <tr>
                             <td colSpan={5} className="pt-1 text-right font-semibold text-indigo-800 pr-4">
-                              Covered by insurance{claim.insuranceProvider && claim.insuranceProvider !== "Self-Pay" ? ` (${claim.insuranceProvider})` : ""}
+                              Covered by insurance{hasSponsor(claim.insuranceProvider) ? ` (${claim.insuranceProvider})` : ""}
                             </td>
                             <td className="pt-1 text-right font-mono font-semibold text-indigo-800 px-2">
                               {(claim.insurancePortion || grossAmount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}

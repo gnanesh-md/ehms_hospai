@@ -10,6 +10,7 @@ from utils.database import (
     _to_sql_params,
     get_admin_role as db_get_admin_role,
     get_connection,
+    tables_exist,
 )
 
 admin_access_required = require_permissions("admin.use")
@@ -18,12 +19,15 @@ _table_ready = False
 FORBIDDEN_SELF_REQUEST_MODULES = {"*", "admin", "admin_doctors"}
 
 
-def ensure_permission_requests_table():
+def ensure_permission_requests_table(owner: bool = False):
     global _table_ready
     if _table_ready:
         return
-    with get_connection() as conn:
+    with get_connection(admin=owner) as conn:
         cur = conn.cursor()
+        if not owner and tables_exist(cur, "permission_requests", "access_notifications"):
+            _table_ready = True      # created at startup by init_database; the runtime role cannot create tables
+            return
         cur.execute(
             """
             CREATE TABLE IF NOT EXISTS permission_requests (

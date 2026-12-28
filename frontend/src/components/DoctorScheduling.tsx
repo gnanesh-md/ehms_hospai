@@ -1,5 +1,9 @@
 import React, { useState, useMemo, useEffect } from "react"
 import { HrmsDatabase, StaffMember, LeaveRequest } from "../services/hrmsDb"
+
+/** What this screen needs of a doctor; portal-only doctors have no HR record to fill the rest from. */
+type RosterDoctor = Pick<StaffMember, "id" | "name" | "category" | "department" | "designation" | "phone" | "email" | "dutyStatus" | "shift" | "joiningDate">
+  & Partial<Pick<StaffMember, "avatarInitials" | "licenseNumber" | "licenseExpiry" | "leaveBalance">>
 import { getDoctorMaster } from "../services/doctorMaster"
 import {
   Calendar,
@@ -47,7 +51,7 @@ export default function DoctorScheduling({
   embedded = false,
 }: DoctorSchedulingProps) {
   // Real registered doctors from HRMS database
-  const [registeredDoctors, setRegisteredDoctors] = useState<StaffMember[]>([])
+  const [registeredDoctors, setRegisteredDoctors] = useState<RosterDoctor[]>([])
   const [selectedDoctorId, setSelectedDoctorId] = useState<string>(initialDoctorId || "")
   const [searchDoctor, setSearchDoctor] = useState("")
 
@@ -70,7 +74,7 @@ export default function DoctorScheduling({
   const loadData = () => {
     const masterDocs = getDoctorMaster()
     const hrmsDocs = HrmsDatabase.getStaffList().filter((s) => s.category === "Doctor")
-    const combinedMap = new Map<string, StaffMember>()
+    const combinedMap = new Map<string, RosterDoctor>()
     hrmsDocs.forEach((d) => combinedMap.set(d.id, d))
     masterDocs.forEach((d) => {
       if (!combinedMap.has(d.id)) {
@@ -83,8 +87,8 @@ export default function DoctorScheduling({
           phone: "",
           email: d.username ? `${d.username}@hospital.org` : "",
           dutyStatus: "On Duty",
-          shift: "General",
-          dateOfJoining: "2024-01-01",
+          shift: "General (09:00 - 17:30)",
+          joiningDate: "2024-01-01",
         })
       }
     })

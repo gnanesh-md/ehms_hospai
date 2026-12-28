@@ -699,6 +699,10 @@ def set_antibiotic_policy():
 
 
 def _ensure_pilot_tables(cur):
+    """Migration 026 creates these. This covers a development database that has not run it; the runtime role must not try."""
+    cur.execute("SELECT to_regclass('smartrx.hospital_antibiogram') IS NOT NULL AND to_regclass('smartrx.doctor_decision_log') IS NOT NULL")
+    if cur.fetchone()[0]:
+        return
     cur.execute("""
         CREATE TABLE IF NOT EXISTS smartrx.hospital_antibiogram (
             id SERIAL PRIMARY KEY,
@@ -1575,7 +1579,7 @@ def smartrx_case_review():
     Order of authority: the rules engine (run here, always returned, never altered by the model), then the SmartRx dataset and guideline
     passages, then the model, whose claims are kept only as far as the evidence supports them. It never clears, blocks or changes a
     prescription. With `async: true` (or SMARTRX_ASYNC_REVIEW) the engine's findings return at once and the AI part is fetched by session id."""
-    from . import async_review, case_review_pipeline as pipeline, tasks as tasks_mod
+    from . import async_review, case_review_pipeline as pipeline, job_state, tasks as tasks_mod
 
     body = request.get_json(silent=True) or {}
     started = time.perf_counter()
@@ -1589,10 +1593,19 @@ def smartrx_case_review():
     if body.get("async") is True or async_review.should_use_async():
         with get_connection(autocommit=True) as conn:
             result = pipeline.run_engine(conn.cursor(), body, hospital_id)
+            rule_version = _rule_version(conn.cursor())
         det = case_review.deterministic_view(result)
         out = {**pipeline.empty_report(det), "status": "pending"}
         out["conclusion"] = case_review.conclusion(out, det, ai_ok=False)
-        session_id = _save_review_session(hospital_id, body, "", None, out, "pending", None, None, started, None)
+        bound = job_state.binding(body)
+        running = _open_review_job(hospital_id, body, bound, rule_version)
+        if running:
+            return jsonify({**out, "session_id": running, "duplicate": True})
+        session_id = _save_review_session(hospital_id, body, "", None, out, "pending", None, rule_version, started, None, bound)
+        if not session_id:      # the same request was stored a moment ago by a parallel call: follow that job
+            running = _open_review_job(hospital_id, body, bound, rule_version)
+            if running:
+                return jsonify({**out, "session_id": running, "duplicate": True})
         queued = False
         if session_id and tasks_mod.use_celery():
             try:
@@ -1610,7 +1623,7 @@ def smartrx_case_review():
         return jsonify(out)
 
     with get_connection(autocommit=True) as conn:
-        out, meta = pipeline.run_review(conn.cursor(), body, hospital_id, call_model=_model_caller(4500), call_verifier=_model_caller(1500))
+        out, meta = pipeline.run_review(conn.cursor(), body, hospital_id, call_model=_model_caller(5000), call_verifier=_model_caller(1500))
     _log_ai_review(body, meta["ai_status"], meta["prompt_hash"], started)
     model = None
     if meta["ai_status"] == "ok":
@@ -1619,6 +1632,38 @@ def smartrx_case_review():
     out["session_id"] = _save_review_session(hospital_id, body, meta["prompt"], meta["prompt_hash"], out, meta["ai_status"], model, meta["rule_set_version"],
                                               started, meta)
     return jsonify(out)
+
+
+def _rule_version(cur):
+    try:
+        return get_knowledge(cur, include_draft=False).version
+    except (KnowledgeUnavailable, psycopg2.Error):
+        return None
+
+
+def _open_review_job(hospital_id, body, bound, rule_version):
+    """The session already working on exactly this request for this doctor, if there is one. Jobs whose worker was lost are expired first."""
+    patient_id = str(body.get("patient_id") or "")[:60]
+    if not patient_id:
+        return None
+    user = getattr(g, "current_user", None) or {}
+    from . import tasks
+
+    try:
+        with get_connection(autocommit=True) as conn:
+            cur = conn.cursor()
+            same = """hospital_id = %s AND patient_id = %s AND encounter_id IS NOT DISTINCT FROM %s AND COALESCE(user_id, '') = %s AND ai_status = 'pending'
+                      AND status = 'current' AND prescription_sha256 = %s AND clinical_context_sha256 = %s AND COALESCE(rule_set_version, '') = %s"""
+            args = (hospital_id, patient_id, str(body.get("encounter_id") or "")[:60] or None, str(user.get("username") or user.get("id") or "")[:60],
+                    bound["prescription_sha256"], bound["clinical_context_sha256"], rule_version or "")
+            cur.execute(f"UPDATE smartrx.ai_review_session SET ai_status = 'expired' WHERE {same} AND created_at < NOW() - make_interval(mins => %s)",
+                        args + (tasks.PENDING_GRACE_MINUTES,))
+            cur.execute(f"SELECT id::text FROM smartrx.ai_review_session WHERE {same}", args)
+            row = cur.fetchone()
+        return row[0] if row else None
+    except psycopg2.Error as exc:
+        logger.warning("could not look for an open review job: %s", exc)
+        return None
 
 
 def _finish_async_review(app, session_id, body, hospital_id, user):
@@ -1631,7 +1676,7 @@ def _finish_async_review(app, session_id, body, hospital_id, user):
             tasks.finish_review(session_id, body, hospital_id)
 
 
-def _save_review_session(hospital_id, body, prompt, prompt_hash, out, ai_status, model, rule_set_version, started, meta):
+def _save_review_session(hospital_id, body, prompt, prompt_hash, out, ai_status, model, rule_set_version, started, meta, bound=None):
     """Keep what was asked and what came back. Any earlier review of the same visit becomes stale: a review belongs to the prescription and
     context it was made for. Best effort: a storage problem must not stop the doctor seeing the review."""
     try:
@@ -1648,23 +1693,30 @@ def _save_review_session(hospital_id, body, prompt, prompt_hash, out, ai_status,
             status = "current"
             if patient_id:
                 same_visit = "hospital_id = %s AND patient_id = %s AND encounter_id IS NOT DISTINCT FROM %s"
+                # an identical job still open is this same request, not one that overtook it: leave it for the unique index to refuse the copy
+                same_visit += (" AND NOT (ai_status = 'pending' AND COALESCE(prescription_sha256, '') = %s AND COALESCE(clinical_context_sha256, '') = %s"
+                               " AND COALESCE(user_id, '') = %s)")
+                twin = ((bound or {}).get("prescription_sha256", "-"), (bound or {}).get("clinical_context_sha256", "-"),
+                        str(user.get("username") or user.get("id") or "")[:60])
                 cur.execute(f"SELECT 1 FROM smartrx.ai_review_session WHERE {same_visit} AND created_at > NOW() - make_interval(secs => %s) LIMIT 1",
-                            (hospital_id, patient_id, encounter_id, age))
+                            (hospital_id, patient_id, encounter_id, *twin, age))
                 if cur.fetchone():
                     status = "stale"
                 else:
                     cur.execute(f"UPDATE smartrx.ai_review_session SET status = 'stale' WHERE {same_visit} AND status = 'current'",
-                                (hospital_id, patient_id, encounter_id))
+                                (hospital_id, patient_id, encounter_id, *twin))
             cur.execute(
                 """INSERT INTO smartrx.ai_review_session (id, hospital_id, user_id, patient_id, encounter_id, context_sha256, rule_set_version, engine_version,
-                       ai_model, ai_status, ai_latency_ms, snapshot, report, context_snapshot, validation_rejects, async_job_id, status, created_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s, NOW() - make_interval(secs => %s))""",
+                       ai_model, ai_status, ai_latency_ms, snapshot, report, context_snapshot, validation_rejects, async_job_id, status, created_at,
+                       prescription_sha256, clinical_context_sha256)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s, NOW() - make_interval(secs => %s), %s, %s)""",
                 (session_id, hospital_id, str(user.get("username") or user.get("id") or "")[:60], patient_id or "unknown", encounter_id,
                  prompt_hash or hashlib.sha256(json.dumps(body.get("medicines") or [], sort_keys=True).encode()).hexdigest(),
                  rule_set_version, ENGINE_VERSION, model, ai_status, int((time.perf_counter() - started) * 1000),
                  json.dumps({"prompt": prompt}), json.dumps({k: v for k, v in out.items() if k != "session_id"}, default=str),
                  json.dumps(snapshot, default=str) if snapshot else None, (meta or {}).get("validation_rejects", 0),
-                 session_id if ai_status == "pending" else None, status, age))
+                 session_id if ai_status == "pending" else None, status, age,
+                 (bound or {}).get("prescription_sha256"), (bound or {}).get("clinical_context_sha256")))
         return session_id
     except Exception as exc:  # noqa: BLE001
         logger.warning("could not store the AI review session: %s", exc)
@@ -1676,17 +1728,42 @@ def _save_review_session(hospital_id, body, prompt, prompt_hash, out, ai_status,
 @limiter.limit("120 per minute", key_func=_session_key)
 def get_case_review(session_id):
     """A stored review, only for the hospital that made it. `status` says whether it is still the current one for that visit."""
+    from . import job_state, tasks
+
     with get_connection() as conn:
         cur = conn.cursor()
         try:
-            cur.execute("SELECT status, created_at, ai_model, ai_status, report, stages FROM smartrx.ai_review_session WHERE id::text = %s AND hospital_id = %s",
+            cur.execute("SELECT status, created_at, ai_model, ai_status, report, stages, claimed_at FROM smartrx.ai_review_session WHERE id::text = %s AND hospital_id = %s",
                         (str(session_id), current_hospital_id()))
         except psycopg2.Error:
             return jsonify({"error": "not found"}), 404
         row = cur.fetchone()
     if not row:
         return jsonify({"error": "not found"}), 404
-    return jsonify({"session_id": session_id, "status": row[0], "created_at": row[1].isoformat(), "ai_model": row[2], "ai_status": row[3], "report": row[4], "stages": row[5] or []})
+    return jsonify({"session_id": session_id, "status": row[0], "created_at": row[1].isoformat(), "ai_model": row[2], "ai_status": row[3], "report": row[4], "stages": row[5] or [],
+                    "job_state": job_state.job_state(row[3], row[0], row[6], row[1], tasks.PENDING_GRACE_MINUTES)})
+
+
+@smartrx_bp.route("/api/smartrx/case-review/<session_id>/cancel", methods=["POST"])
+@require_permissions("patients.read")
+@limiter.limit("60 per minute", key_func=_session_key)
+def cancel_case_review(session_id):
+    """Stop waiting for a review that is still being written. Only the person who asked for it, in their own hospital. A model call already
+    running cannot be interrupted: finish_review writes only into a 'pending' row, so its answer is discarded."""
+    user = g.current_user
+    who = str(user.get("username") or user.get("id") or "")[:60]
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT ai_status FROM smartrx.ai_review_session WHERE id::text = %s AND hospital_id = %s AND user_id = %s",
+                    (str(session_id), current_hospital_id(), who))
+        row = cur.fetchone()
+        if not row:
+            return jsonify({"error": "not found"}), 404
+        cur.execute("UPDATE smartrx.ai_review_session SET ai_status = 'cancelled' WHERE id::text = %s AND hospital_id = %s AND ai_status = 'pending'",
+                    (str(session_id), current_hospital_id()))
+        cancelled = cur.rowcount == 1
+        conn.commit()
+    return jsonify({"cancelled": cancelled})
 
 
 @smartrx_bp.route("/api/smartrx/case-review/<session_id>/decision", methods=["POST"])

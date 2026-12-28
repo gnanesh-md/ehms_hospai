@@ -1,3 +1,4 @@
+import { PAYER_NOT_RECORDED } from "../lib/payer"
 import React, { useEffect, useMemo, useState } from "react"
 import { DiagnosticTariffDatabase } from "../services/diagnosticTariffDb"
 import { LabOrder, LabOrderDatabase } from "../services/labOrdersDb"
@@ -137,7 +138,7 @@ function consolidateAllInvestigations(
       (rs as any).opNumber ||
       (rs.encounterId?.startsWith("OP-") ? rs.encounterId : `OP-${(rs.umr || (rs as any).mrn || "1002").replace(/\D/g, "")}`)
 
-    const existing = groups.get(groupKey) || {
+    const existing: GroupRecord = groups.get(groupKey) || {
       umr: rs.umr || (rs as any).mrn || "WALK-IN",
       opNumber,
       encounterId: rs.encounterId,
@@ -196,7 +197,8 @@ function consolidateAllInvestigations(
         radItems.push({
           id: rs.id,
           name: cleanStudyName,
-          price: rs.price || DiagnosticTariffDatabase.getTariffPriceByName(cleanStudyName) || 0,
+          // a study the doctor sent unpriced stays unpriced until Reception prices it: a name match could take another test's price
+          price: rs.price || ((rs as { unpriced?: boolean }).unpriced ? 0 : DiagnosticTariffDatabase.getTariffPriceByName(cleanStudyName) || 0),
           urgency: rs.priority,
           modality: rs.modality,
           room: rs.room,
@@ -360,7 +362,7 @@ export default function LabBillingQueue({
     [tick]
   )
   const rawRadStudies = useMemo(
-    () => RadiologyWorkflowDb.getStudies().filter((s) => s.status !== "Cancelled"),
+    () => RadiologyWorkflowDb.getStudies().filter((s) => String(s.status) !== "Cancelled"),
     [tick]
   )
 
@@ -1072,7 +1074,7 @@ export default function LabBillingQueue({
           carePathway: active.department === "Both" ? "Laboratory & Radiology Investigations" : active.department === "Radiology" ? "Radiology Imaging" : "Laboratory Diagnostics",
           dateOfService: active.createdAt ? active.createdAt.split("T")[0] : new Date().toISOString().split("T")[0],
           encounterId: active.opNumber || active.encounterId || active.id,
-          insuranceProvider: "Self-Pay",
+          insuranceProvider: PAYER_NOT_RECORDED,
           policyNumber: "N/A",
           status: "Paid",
           items: active.items.map((it, idx) => ({

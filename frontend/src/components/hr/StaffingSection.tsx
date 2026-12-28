@@ -180,7 +180,7 @@ function Requirements({ canEdit }: { canEdit: boolean }) {
         list.reload()
       }
     })
-  const reqItems = Array.isArray(list.data) ? list.data : ((list.data as any)?.items || [])
+  const reqItems: Requirement[] = Array.isArray(list.data) ? list.data : ((list.data as any)?.items || [])
   const activeReqs = reqItems.filter((r) => !("effective_to" in r) || !(r as any).effective_to)
   return (
     <Panel title="Staffing requirements" actions={canEdit && <Btn variant="primary" onClick={() => setF(blank)}><Plus className="w-3.5 h-3.5" /> Add requirement</Btn>}>
@@ -278,7 +278,7 @@ function Allocations({ canEdit }: { canEdit: boolean }) {
         list.reload()
       }
     })
-    const allocItems = Array.isArray(list.data) ? list.data : ((list.data as any)?.items || [])
+    const allocItems: NonNullable<typeof list.data> = Array.isArray(list.data) ? list.data : ((list.data as any)?.items || [])
     return (
     <Panel
       title="Temporary and replacement allocations"

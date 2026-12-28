@@ -73,7 +73,7 @@ export default function MedicationAnalysisCard({
                 ? "Pending patient data"
                 : item.statuses
                   ? "Approved rule unavailable"
-                  : "No rule on file · verify"
+                  : "Approved rule unavailable · verify"
               : item.statuses
                 ? "Identity not mapped"
                 : "Insufficient data"

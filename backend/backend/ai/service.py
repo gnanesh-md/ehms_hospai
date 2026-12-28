@@ -57,6 +57,11 @@ def transcribe_audio(file_bytes, filename=None, language=None, prompt=None):
     return transcription_provider.transcribe(file_bytes, filename=filename, language=language, prompt=prompt)
 
 
+def transcribe_audio_detailed(file_bytes, filename=None, language=None, prompt=None):
+    """Returns full Whisper transcription payload (text, detected language, and timestamped segments)."""
+    return transcription_provider.transcribe_detailed(file_bytes, filename=filename, language=language, prompt=prompt)
+
+
 _ENTITY_EXTRACTION_PROMPT = """You are extracting structured data from a medical document's OCR text.
 
 Document type hint: {doc_type}

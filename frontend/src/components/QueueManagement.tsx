@@ -1,3 +1,4 @@
+import { samePatient } from "../lib/patientMatch"
 import React, { useState, useEffect, useMemo } from "react"
 import toast from "react-hot-toast"
 import DictationInput from "./voice/DictationInput"
@@ -2520,14 +2521,11 @@ ${
                 {/* 8. PHARMACY & DISPENSING */}
                 {(() => {
                   const prescriptions = PharmacyDatabase.getPrescriptions()
-                  const targetName = (selectedJourneyEncounter.patientName || "").toLowerCase().trim()
                   const matchedRx = prescriptions.find(
                     (p) =>
                       (p.visitId && p.visitId === selectedJourneyEncounter.id) ||
-                      (p.uhid && p.uhid === selectedJourneyEncounter.umr) ||
-                      (p.patientId && p.patientId === selectedJourneyEncounter.umr) ||
                       ((selectedJourneyEncounter as any).prescriptionId && p.id === (selectedJourneyEncounter as any).prescriptionId) ||
-                      (targetName && p.patientName && p.patientName.toLowerCase().trim() === targetName)
+                      samePatient({ ids: [p.uhid, p.patientId], name: p.patientName }, { ids: [selectedJourneyEncounter.umr], name: selectedJourneyEncounter.patientName })
                   )
 
                   const isDispensed =

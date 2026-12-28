@@ -34,7 +34,7 @@ export async function downloadPatientHistory(r: PatientRecord) {
         ["Lab orders", String(r.labOrders.length)],
         ["ICU chart days", String(r.icuDays.length)],
         ["Allergies", r.allergies || "None recorded"],
-        ["Insurance", r.insurance.policies[0]?.insurer || "Self-pay"],
+        ["Insurance", r.insurance.policies[0]?.insurer || "No policy on file"],
         ["Radiology studies", String(r.radiology.length)],
         ["Billed / paid / due", `${money(r.billing.billed)} / ${money(r.billing.paid)} / ${money(r.billing.due)}`],
       ],

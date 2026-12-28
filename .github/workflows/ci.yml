@@ -35,6 +35,39 @@ jobs:
           exit $status
       - run: cd backend/backend && pip install pip-audit && pip-audit -r requirements.txt
         continue-on-error: true
+  # The same suite as `backend`, but the app signs in as the restricted runtime role with row-level security in force, as production does.
+  backend-rls:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hospai
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGPASSWORD: postgres # this job's throwaway database
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r backend/backend/requirements-dev.txt
+      - name: create the roles
+        run: psql -h localhost -U postgres -d hospai -v ON_ERROR_STOP=1 -v app_password=ci_app -v owner_password=ci_owner -f deploy/db/01_runtime_role.sql
+      - name: build the schema as the owner
+        run: cd backend/backend && python -m utils.bootstrap && python smartrx_pipeline/step2_ingest_db.py
+        env:
+          DATABASE_URL: postgresql://ehms_owner:ci_owner@localhost:5432/hospai
+          DATABASE_ADMIN_URL: postgresql://ehms_owner:ci_owner@localhost:5432/hospai
+      - name: apply row-level security
+        run: psql -h localhost -U postgres -d hospai -v ON_ERROR_STOP=1 -f deploy/db/02_row_level_security.sql
+      - name: pytest as the runtime role
+        run: cd backend/backend && python -m pytest -q
+        env:
+          DATABASE_URL: postgresql://ehms_app_user:ci_app@localhost:5432/hospai
+          DATABASE_ADMIN_URL: postgresql://ehms_owner:ci_owner@localhost:5432/hospai
   frontend:
     runs-on: ubuntu-latest
     steps:
@@ -42,9 +75,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: cd frontend && npm ci && npm run build
-      - run: cd frontend && npm run test:insurance && npm run test:insurance:sync && npm run test:billing
-      - run: cd frontend && npm run test:smartrx && npm run test:smartrx-admin && npm run test:smartrx-coverage && npm run test:smartrx-treatment && npm run test:op-hold && npm run test:op-steps
-      - run: cd frontend && npm run typecheck:baseline
+      - run: cd frontend && npm run test:all
+      - run: cd frontend && npm run typecheck
       - run: cd frontend && npm audit --omit=dev
         continue-on-error: true
   secret-scan:

@@ -1,3 +1,4 @@
+import { hasSponsor } from "../../lib/payer"
 import React, { useState, useMemo } from "react"
 import { ShieldCheck, Search, Building2, CheckCircle2, Download, RefreshCw, DollarSign, Eye } from "lucide-react"
 import { BillingDatabase, type ClaimRecord, type ClaimStatus } from "../../services/billingDb"
@@ -22,7 +23,7 @@ export default function InsuranceAccountsView() {
     return BillingDatabase.getClaims().filter(
       (c) =>
         Boolean(c.insuranceProvider) &&
-        c.insuranceProvider !== "Self-Pay" &&
+        hasSponsor(c.insuranceProvider) &&
         (Number(c.insurancePortion) > 0 || Number(c.totalAmount) > 0)
     )
   }, [claimsRevision])

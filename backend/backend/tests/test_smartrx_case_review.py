@@ -196,6 +196,16 @@ def test_a_model_that_is_down_still_returns_the_engines_findings(client, db, mon
     assert "AI review was not available" in body["conclusion"]
 
 
+def test_a_proposed_swap_goes_through_the_same_safety_engine(client, db, monkeypatch):  # noqa: F811
+    """Contract test with a controlled model reply: the patient is allergic to penicillin, and the model proposes one anyway."""
+    _model(monkeypatch, json.dumps({"alternatives": [{"instead_of": "Diclofenac", "option": "Ampicillin", "reason": "r"},
+                                                     {"instead_of": "Diclofenac", "option": "Paracetamol", "reason": "r"}]}))
+    body = authed(client).post("/api/smartrx/case-review", json=CASE).get_json()
+    assert [a["option"] for a in body["alternatives"]] == ["Paracetamol"]
+    assert [a["option"] for a in body["alternatives_withdrawn"]] == ["Ampicillin"]
+    assert "safety_checked" in body["alternatives"][0]
+
+
 def test_nonsense_from_the_model_is_treated_as_unavailable(client, db, monkeypatch):  # noqa: F811
     _model(monkeypatch, "not json at all")
     body = authed(client).post("/api/smartrx/case-review", json=CASE).get_json()
@@ -437,7 +447,7 @@ def test_a_review_whose_worker_died_is_reaped_and_old_sessions_are_purged(db, ow
         assert async_review.reap_stuck_pending(oc.connection, minutes=10, hospital_id=1)["reaped"] >= 1
         oc.execute("SELECT id, ai_status FROM smartrx.ai_review_session WHERE patient_id = 'CR-T'")
         got = {r[0]: r[1] for r in oc.fetchall()}
-        assert got[ids["old_pending"]] == "error" and got[ids["new_pending"]] == "pending" and got[ids["ancient_ok"]] == "ok"
+        assert got[ids["old_pending"]] == "expired" and got[ids["new_pending"]] == "pending" and got[ids["ancient_ok"]] == "ok"
         dry = async_review.purge_expired_sessions(oc.connection, days=90, dry_run=True, hospital_id=1)
         assert dry["eligible_sessions"] >= 1 and dry["deleted_sessions"] == 0
         async_review.purge_expired_sessions(oc.connection, days=90, dry_run=False, hospital_id=1)
@@ -523,3 +533,10 @@ def test_an_allergy_recorded_in_smartrx_is_read_back_as_confirmed(client, db, ow
     finally:
         oc.execute("DELETE FROM smartrx.patient_allergy WHERE patient_id = 'CR-1'")
         oc.connection.commit()
+
+
+def test_ordered_investigations_are_listed_even_when_the_model_is_down(client, db, monkeypatch):  # noqa: F811
+    _model(monkeypatch, ConnectionError("down"))
+    body = authed(client).post("/api/smartrx/case-review", json={**CASE, "investigations": ["CBC", "Serum creatinine"]}).get_json()
+    assert body["status"] == "unavailable"
+    assert [(r["test"], r["assessment"]) for r in body["investigation_reviews"]] == [("CBC", "not_assessed"), ("Serum creatinine", "not_assessed")]

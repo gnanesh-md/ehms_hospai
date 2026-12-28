@@ -1,3 +1,6 @@
+import { latestOnly } from "../lib/latestOnly"
+import { samePatient } from "../lib/patientMatch"
+import { PAYER_NOT_RECORDED } from "../lib/payer"
 import React, { Component, useEffect, useMemo, useRef, useState } from "react"
 
 import DictationInput from "../components/voice/DictationInput"
@@ -493,6 +496,10 @@ export type ErConsent = {
 }
 
 export type ErVisitDetail = ErVisit & {
+  is_unidentified?: boolean
+
+  allergies?: string
+
   complaints: ErComplaint[]
 
   vitals: ErVitals[]
@@ -1716,11 +1723,15 @@ export default function ErPage({
     }
   }
 
+  const [beginDetailLoad] = useState(latestOnly)
   const loadDetail = async (visitId: number) => {
+    const stillWanted = beginDetailLoad()
+    setDetail((shown) => (shown && shown.id !== visitId ? null : shown))
     setDetailLoading(true)
 
     try {
       const data = await apiFetch<ErVisitDetail>(`/api/er/visits/${visitId}`)
+      if (!stillWanted()) return
 
       const visitRecord = (data as any)?.visit || data
       if (visitRecord && visitRecord.id) {
@@ -1730,10 +1741,11 @@ export default function ErPage({
         setDetail((localDetail as any) || null)
       }
     } catch {
+      if (!stillWanted()) return
       const localDetail = ErDatabase.getVisit(visitId)
       setDetail((localDetail as any) || null)
     } finally {
-      setDetailLoading(false)
+      if (stillWanted()) setDetailLoading(false)
     }
   }
 
@@ -4797,19 +4809,23 @@ function ExistingPatientIntakePanel({
       return
     }
 
+    let cancelled = false
     const handle = setTimeout(async () => {
       try {
         const data = await apiFetch<{ patients: Patient[] }>(
           `/api/patients?q=${encodeURIComponent(searchQuery.trim())}`,
         )
 
-        setSearchResults((data.patients || []).slice(0, 8))
+        if (!cancelled) setSearchResults((data.patients || []).slice(0, 8))
       } catch (error) {
         console.error(error)
       }
     }, 120)
 
-    return () => clearTimeout(handle)
+    return () => {
+      cancelled = true
+      clearTimeout(handle)
+    }
   }, [searchQuery])
 
   const submit = async () => {
@@ -4926,7 +4942,7 @@ function ExistingPatientIntakePanel({
             name: selectedPatient.name,
             last_name: selectedPatient.last_name || "",
             gender: selectedPatient.gender,
-            age: selectedPatient.age,
+            age: selectedPatient.age == null || selectedPatient.age === "" ? undefined : Number(selectedPatient.age),
             phone: selectedPatient.phone,
             blood_group: (selectedPatient as any).blood_group || "O+",
             allergies: (selectedPatient as any).allergies || "",
@@ -10376,7 +10392,7 @@ export function VisitDetailPanel({
         c.encounterId === detail.visit_no ||
         (erClearance.invoiceNo && c.invoiceNo === erClearance.invoiceNo) ||
         (erClearance.claimId && c.id === erClearance.claimId) ||
-        c.patientName === displayName,
+        samePatient({ ids: [c.patientId, c.mrn], name: c.patientName }, { ids: [detail.patient_id], name: displayName }),
     )
 
     if (matched) {
@@ -10568,7 +10584,7 @@ export function VisitDetailPanel({
             (Boolean(erClearance.invoiceNo) && c.invoiceNo === erClearance.invoiceNo) ||
             (Boolean(erClearance.claimId) && c.id === erClearance.claimId) ||
             (Boolean(pidKey) && c.patientId === pidKey) ||
-            (Boolean(displayName) && c.patientName.toLowerCase() === displayName.toLowerCase())
+            samePatient({ ids: [c.patientId, c.mrn], name: c.patientName }, { ids: [pidKey], name: displayName })
           ),
       );
 
@@ -10628,7 +10644,7 @@ export function VisitDetailPanel({
           carePathway: `ER Emergency Stabilization (${triageCatCode})`,
           encounterId: encKey || detail.visit_no || String(detail.id),
           dateOfService: new Date().toISOString().split("T")[0],
-          insuranceProvider: "Self-Pay",
+          insuranceProvider: PAYER_NOT_RECORDED,
           status: "Accepted",
           items: billItems,
         });
@@ -16251,19 +16267,23 @@ function MergeUnknownPatient({
       return
     }
 
+    let cancelled = false
     const handle = setTimeout(async () => {
       try {
         const data = await apiFetch<{ patients: Patient[] }>(
           `/api/patients?q=${encodeURIComponent(searchQuery.trim())}`,
         )
 
-        setSearchResults((data.patients || []).slice(0, 8))
+        if (!cancelled) setSearchResults((data.patients || []).slice(0, 8))
       } catch (error) {
         console.error(error)
       }
     }, 120)
 
-    return () => clearTimeout(handle)
+    return () => {
+      cancelled = true
+      clearTimeout(handle)
+    }
   }, [searchQuery, selectedPatient])
 
   const submit = async () => {

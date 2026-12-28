@@ -192,8 +192,7 @@ export default function Registration({
         (e) =>
           !e.assignedDoctor?.trim() &&
           isEncounterToday(e) &&
-          e.status !== "Cancelled" &&
-          e.status !== "Discharged",
+          !["Cancelled", "Discharged"].includes(e.status),
       ),
     [encounters],
   )

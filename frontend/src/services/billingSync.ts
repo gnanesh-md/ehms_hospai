@@ -15,6 +15,7 @@
  * Backend reads use raw fetch -- apiFetch's offline mock invents data.
  */
 
+import { PAYER_NOT_RECORDED } from "../lib/payer"
 import type { ClaimRecord, DepartmentType, InvoiceItem, PaymentRecord } from "./billingDb"
 import type { BedRecord } from "./bedDb"
 import { API_BASE } from "../lib/constants"
@@ -223,6 +224,18 @@ const ITEM_CATEGORY: Partial<Record<DepartmentType, InvoiceItem["category"]>> = 
   Pharmacy: "Consumables",
 }
 
+/** Names the server writes for a line that the counters know by another. */
+const SERVER_CATEGORY_ALIAS: Record<string, InvoiceItem["category"]> = {
+  radiology: "Radiology / Imaging",
+  pharmacy: "Consumables",
+}
+
+/** The category of one server invoice line; the invoice's department speaks only for a line that names none we know. */
+export function serverLineCategory(raw: unknown, dept: DepartmentType): InvoiceItem["category"] {
+  const name = String(raw || "").trim().toLowerCase()
+  return CATEGORIES.find((c) => c.toLowerCase() === name) ?? SERVER_CATEGORY_ALIAS[name] ?? ITEM_CATEGORY[dept] ?? "Consultation"
+}
+
 const n = (v: unknown) => {
   const x = Number(v)
   return Number.isFinite(x) ? x : 0
@@ -292,7 +305,7 @@ function toClaim(inv: ServerInvoice, p: ServerPatient, payments: ServerPayment[]
     department: dept,
     carePathway: `${dept} invoice ${inv.invoice_no}`,
     dateOfService: created.slice(0, 10),
-    insuranceProvider: "Self-Pay",
+    insuranceProvider: PAYER_NOT_RECORDED,
     policyNumber: "",
     status,
     attendingDoctor: inv.doctor_name || "",
@@ -302,12 +315,12 @@ function toClaim(inv: ServerInvoice, p: ServerPatient, payments: ServerPayment[]
     items:
       inv.items && inv.items.length
         ? inv.items.map((it) => {
-            const cat = CATEGORIES.find((c) => c.toLowerCase() === String(it.category || "").toLowerCase())
+            const cat = serverLineCategory(it.category, dept)
             const lineTotal = it.total != null ? n(it.total) : n(it.unit_price) * (n(it.quantity) || 1)
             return {
               id: `SRV-ITEM-${it.id}`,
-              description: it.description || (cat ? `${cat} service` : `${dept} service`),
-              category: cat ?? ITEM_CATEGORY[dept] ?? "Consultation",
+              description: it.description || `${cat} service`,
+              category: cat,
               cptCode: it.cpt_code || "",
               quantity: n(it.quantity) || 1,
               unitPrice: n(it.unit_price) || lineTotal,
@@ -382,7 +395,7 @@ function toRunningClaim(bed: BedRecord): ClaimRecord {
     department: dept,
     carePathway: `Admitted · ${where}`,
     dateOfService: sinceIso.slice(0, 10),
-    insuranceProvider: "Self-Pay",
+    insuranceProvider: PAYER_NOT_RECORDED,
     policyNumber: "",
     status: "Draft",
     attendingDoctor: "",

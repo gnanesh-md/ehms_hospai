@@ -1,5 +1,5 @@
 export interface Notice {
-  type: "success" | "error" | "warning"
+  type: "success" | "error" | "warning" | "info"
   message: string
 }
 

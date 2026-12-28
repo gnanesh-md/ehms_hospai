@@ -19,6 +19,7 @@
  * name-only link says so, so the identity gets checked before it is signed.
  */
 
+import { conflictingIds } from "../lib/patientMatch"
 import { db, type DBOPEncounter, type DBPatient } from "./db"
 import { volatileGetItem, volatileSetItem } from "../lib/volatileStore"
 import { ErDatabase, type ErVisitRecord } from "./erDb"
@@ -334,15 +335,29 @@ function groupPeople(records: PersonRecord[]): PersonRecord[][] {
     const rb = find(b)
     if (ra !== rb) parent[rb] = ra
   }
+  // Numbers link first. A shared full name then joins records only if it would not put two different numbers of one kind together.
   const byKey = new Map<string, number>()
   records.forEach((r, i) => {
-    const keys = r.ids.map((id) => `id:${normId(id)}`)
-    const n = normName(r.name)
-    if (linkableName(n)) keys.push(`name:${n}`)
-    for (const k of keys) {
+    for (const id of r.ids) {
+      const k = `id:${normId(id)}`
       const seen = byKey.get(k)
       if (seen === undefined) byKey.set(k, i)
       else union(seen, i)
+    }
+  })
+  const idsOf = new Map<number, string[]>()
+  records.forEach((r, i) => idsOf.set(find(i), [...(idsOf.get(find(i)) || []), ...r.ids]))
+  const byName = new Map<string, number[]>()
+  records.forEach((r, i) => {
+    const n = normName(r.name)
+    if (!linkableName(n)) return
+    const namesakes = byName.get(n) || []
+    const twin = namesakes.find((j) => !conflictingIds(idsOf.get(find(j)), idsOf.get(find(i))))
+    if (twin === undefined) return byName.set(n, [...namesakes, i])
+    if (find(twin) !== find(i)) {
+      const merged = [...(idsOf.get(find(twin)) || []), ...(idsOf.get(find(i)) || [])]
+      union(twin, i)
+      idsOf.set(find(twin), merged)
     }
   })
   const groups = new Map<number, PersonRecord[]>()
@@ -484,7 +499,7 @@ export function mergeBackendHits(local: SummaryPatientHit[], backend: SummaryPat
     const twin = out.find(
       (h) =>
         h.ids.some((id) => b.ids.includes(id)) ||
-        (linkableName(normName(h.name)) && normName(h.name) === normName(b.name) && agesAgree(h.age, b.age)),
+        (linkableName(normName(h.name)) && normName(h.name) === normName(b.name) && agesAgree(h.age, b.age) && !conflictingIds(h.ids, b.ids)),
     )
     if (twin) {
       twin.backendId = b.backendId
@@ -564,7 +579,7 @@ function matcher(identity: Identity, sources?: SummarySource[]): Matcher {
   return (recordIds, recordName, source) => {
     const byId = recordIds.some((id) => id && identity.ids.has(normId(id)))
     const n = normName(recordName)
-    const byName = !byId && linkableName(n) && n === identity.name
+    const byName = !byId && linkableName(n) && n === identity.name && !conflictingIds([...identity.ids], recordIds)
     if (!byId && !byName) return false
     if (sources && !sources.some((x) => x.id === source.id)) {
       sources.push({ ...source, matchedBy: byId ? "id" : "name" })
@@ -711,8 +726,9 @@ export function compileDischargeSummary(
   }
 
   // Demographics -- only what a record actually holds.
-  const pt = s.patients.find((p) => identity.ids.has(normId(p.umr)) || (linkableName(identity.name) && normName(p.name) === identity.name))
-  const erForDemo = s.erVisits.find((v) => (v.patient_id && identity.ids.has(normId(v.patient_id))) || (linkableName(identity.name) && normName(fullName(v.patient_name, v.patient_last_name)) === identity.name))
+  const namesake = (name: string, id: unknown) => linkableName(identity.name) && normName(name) === identity.name && !conflictingIds([...identity.ids], [id as string])
+  const pt = s.patients.find((p) => identity.ids.has(normId(p.umr)) || namesake(p.name, p.umr))
+  const erForDemo = s.erVisits.find((v) => (v.patient_id && identity.ids.has(normId(v.patient_id))) || namesake(fullName(v.patient_name, v.patient_last_name), v.patient_id))
   const bedForDemo = s.beds.find((b) => b.patient_id && identity.ids.has(normId(b.patient_id)))
   const disForDemo = s.discharges.find((d) => identity.ids.has(normId(d.patientId)))
   const icuForDemo = s.icuDischarges.find((r) => identity.ids.has(normId(r.mrn)))

@@ -5,7 +5,8 @@
  *  medicines     blocked by: a critical alert nobody has acknowledged, an unsettled patient-context conflict, a line whose frequency
  *                cannot be read, or a safety check that is still running. If the safety check could not run at all, medicines need an
  *                audited reason, so they are "needs_reason", not silently allowed.
- *  investigations are blocked only by an unsettled patient-context conflict (tests do not depend on weight or allergy).
+ *  investigations are blocked by an unsettled patient-context conflict, or by an entry the catalogue cannot order as written that the doctor
+ *                has not yet settled (tests do not depend on weight or allergy).
  */
 export type AuthState = "ready" | "blocked" | "checking" | "needs_reason"
 export interface AuthInput {
@@ -16,6 +17,8 @@ export interface AuthInput {
   linesWithUnreadableFrequency: number
   medicineCount: number
   investigationCount: number
+  /** Entries waiting for the doctor to pick a catalogue test or send them as written. */
+  uncheckedInvestigations?: number
   hasDiagnosis: boolean
   allergyRecorded: boolean
 }
@@ -37,6 +40,8 @@ export function authorise(i: AuthInput): Authorisation {
 
   const inv: string[] = []
   if (i.unresolvedContextConflicts > 0) inv.push("The record and the consultation disagree about the patient. Verify the patient first.")
+  const unchecked = i.uncheckedInvestigations ?? 0
+  if (unchecked > 0) inv.push(`${unchecked} investigation${unchecked > 1 ? "s need" : " needs"} a catalogue test chosen, or "Send as written".`)
   const warnings: string[] = []
   if (!i.hasDiagnosis) warnings.push("No diagnosis is written.")
   if (!i.allergyRecorded && i.medicineCount > 0) warnings.push("Allergy status is not recorded.")

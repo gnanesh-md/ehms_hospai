@@ -81,8 +81,15 @@ export default function PathologistReviewView({ initialOrderId }: PathologistRev
     })
   }, [orders, searchQuery])
 
+  const signer = pathologistName.trim()
+
   const handleAuthorizeReport = () => {
     if (!selectedOrder) return
+
+    if (!signer) {
+      showToast("Enter the authorizing pathologist's name before signing.")
+      return
+    }
 
     if (!isSelectedOrderPaid) {
       showToast(`Cannot finalize: Billing for Order ${selectedOrder.id} is pending payment (₹${selectedOrder.billing?.total || 0}) at Billing section.`)
@@ -94,7 +101,7 @@ export default function PathologistReviewView({ initialOrderId }: PathologistRev
       return
     }
 
-    const ok = LabLisService.verifyAndSignReport(selectedOrder.id, pathologistName, interpretiveComments)
+    const ok = LabLisService.verifyAndSignReport(selectedOrder.id, signer, interpretiveComments)
     if (!ok) {
       showToast(`Authorization blocked. Check billing status and test result entries.`)
       return
@@ -145,6 +152,8 @@ export default function PathologistReviewView({ initialOrderId }: PathologistRev
           <input
             type="text"
             value={pathologistName}
+            aria-label="Authorizing pathologist"
+            placeholder="Name of the person signing"
             onChange={(e) => setPathologistName(e.target.value)}
             className="text-xs font-bold text-purple-900 bg-purple-50 border border-purple-200 rounded-lg px-2.5 py-1 w-64"
           />
@@ -304,12 +313,16 @@ export default function PathologistReviewView({ initialOrderId }: PathologistRev
                             <button
                               type="button"
                               onClick={() => {
+                                if (!signer) {
+                                  showToast("Enter the authorizing pathologist's name before verifying.")
+                                  return
+                                }
                                 LabOrderDatabase.updateTestStatus(
                                   selectedOrder.id,
                                   test.id,
                                   "Verified",
-                                  pathologistName,
-                                  { verifier: pathologistName }
+                                  signer,
+                                  { verifier: signer }
                                 )
                                 showToast(`✓ ${test.name} verified by ${pathologistName}!`)
                               }}
@@ -364,6 +377,8 @@ export default function PathologistReviewView({ initialOrderId }: PathologistRev
                                       <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-black text-[9.5px]">
                                         {pRes.flag === "H" ? "HIGH" : "LOW"}
                                       </span>
+                                    ) : !String(pRes.value ?? "").trim() ? (
+                                      <span className="text-slate-300">-</span>
                                     ) : (
                                       <span className="text-emerald-700 font-bold text-[10.5px]">Normal</span>
                                     )}

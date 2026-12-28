@@ -34,6 +34,8 @@ export interface SymptomMention {
   inferred: boolean
   onset: string
   saidAs: string
+  /** Said as something in the past ("last year", "as a child"), not something the patient has today. */
+  historical?: boolean
 }
 
 export const SYMPTOM_LEXICON: { term: string; pattern: RegExp }[] = [
@@ -98,6 +100,25 @@ function onsetIn(text: string): string {
   return ""
 }
 
+const PAST_RE = /(?<!\b(?:since|for|from|the) )\blast (?:year|month)\b|\b(?:\d+|a|an|one|two|three|four|five|few|many) (?:years?|months?) (?:ago|back)\b|\b(?:as a child|in childhood|previously|in the past|used to)\b/i
+/** Words that keep a symptom current whatever else the sentence says about the past. */
+const CURRENT_RE = /\b(?:since|started|began|again|still|now|today|ongoing)\b/i
+
+/** Is the part of the clause that names the symptom about the past? "not now" is part of saying so, not a present complaint. */
+function saidAsPast(clause: string, at: number): boolean {
+  let start = 0
+  for (const part of clause.split(/(,|\bbut\b|\band now\b|\bnow i\b)/i)) {
+    if (at < start + part.length) return PAST_RE.test(part) && !CURRENT_RE.test(part.replace(/\bnot now\b/gi, ""))
+    start += part.length
+  }
+  return false
+}
+
+/** Which statement about a symptom stands: that they have it now, then that they do not, then that they once did. */
+export function mentionRank(m: SymptomMention): number {
+  return m.historical ? 1 : m.negated ? 2 : 3
+}
+
 function clauses(text: string): string[] {
   return text
     .split(/(?<=[.!?;])\s+|\n+/)
@@ -133,9 +154,10 @@ export function findSymptoms(text: string): SymptomMention[] {
         }
       }
       if (!negated && NEGATION_AFTER_RE.test(after.slice(0, 24))) negated = true
-      const mention: SymptomMention = { term: entry.term, negated, inferred: negated && inferred, onset: negated ? "" : onsetIn(clause), saidAs: clause }
+      const historical = !negated && saidAsPast(clause, m.index)
+      const mention: SymptomMention = { term: entry.term, negated, inferred: negated && inferred, onset: negated || historical ? "" : onsetIn(clause), saidAs: clause, historical }
       const earlier = found.get(entry.term)
-      if (!earlier || (earlier.negated && !mention.negated)) found.set(entry.term, mention)
+      if (!earlier || mentionRank(mention) > mentionRank(earlier)) found.set(entry.term, mention)
     }
   }
   return [...found.values()]

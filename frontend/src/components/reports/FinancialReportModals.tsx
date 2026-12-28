@@ -1,3 +1,4 @@
+import { PAYER_NOT_RECORDED } from "../../lib/payer"
 import { helplineText } from "../../services/hospitalContacts"
 import React from "react"
 import {
@@ -192,7 +193,7 @@ export const RevenueReceiptModal: React.FC<{
             <div class="lbl">Patient Information</div>
             <div class="val">${data.patientName}</div>
             <div style="font-size: 10px; color: #475569; margin-top: 2px;">UMR / MRN: <strong>${data.umr}</strong></div>
-            <div style="font-size: 10px; color: #475569;">Payer / Sponsor: ${data.payer || "Self-Pay"}</div>
+            <div style="font-size: 10px; color: #475569;">Payer / Sponsor: ${data.payer || PAYER_NOT_RECORDED}</div>
           </div>
           <div class="card">
             <div class="lbl">Encounter &amp; Billing Details</div>
@@ -290,7 +291,7 @@ export const RevenueReceiptModal: React.FC<{
               </div>
               <div className="text-xs text-slate-600 flex items-center gap-1.5">
                 <span className="font-semibold text-slate-700">Payer:</span>{" "}
-                {data.payer || "Self-Pay"}
+                {data.payer || PAYER_NOT_RECORDED}
               </div>
             </div>
 

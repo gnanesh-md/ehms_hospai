@@ -178,7 +178,12 @@ step("in-patient orders: lab test + x-ray go to the billing desk under the stay,
   IpCare.reconcile()
   const c = IpCare.caseFor("PAT-2")!
   const before = sent().length
-  const r = placeInvestigations(c, mehta, [{ name: "CBC", kind: "Laboratory", group: "Haematology", price: 0 }, { name: "Chest X-Ray", kind: "Radiology", group: "X-Ray", price: 0 }], "STAT", "fever 3 days")
+  const noTariff = [{ name: "CBC", kind: "Laboratory" as const, group: "Haematology", price: 0 }, { name: "Chest X-Ray", kind: "Radiology" as const, group: "X-Ray", price: 0 }]
+  let held = false
+  try { placeInvestigations(c, mehta, noTariff, "STAT", "") } catch { held = true }
+  need(held, "a test with no price was ordered without the doctor saying to send it unpriced")
+  const r = placeInvestigations(c, mehta, noTariff.map((t) => ({ ...t, unpriced: true })), "STAT", "fever 3 days")
+  need(r.labOrder!.tests[0].price === 0 && r.studies[0].price === 0, "an unpriced test was given a price from its name")
   need(r.labOrder && r.labOrder.umr === "PAT-2" && r.labOrder.status === "Awaiting Billing" && r.labOrder.tests.length === 1, "lab order not created / not awaiting billing: " + JSON.stringify(r.labOrder?.status))
   need(r.labOrder!.encounterId === `IP-${c.admissionId}` && r.labOrder!.department === c.ward, "lab order not tied to the admission")
   need(r.labOrder!.tests[0].urgency === "STAT", "urgency lost")

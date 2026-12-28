@@ -16,6 +16,8 @@
  * All financial amounts formatted in Indian Rupees (₹ - INR).
  */
 
+import { samePatient as matchPatient } from "../lib/patientMatch"
+import { PAYER_NOT_RECORDED, SELF_PAY, hasSponsor, payerClass } from "../lib/payer"
 import { handOff } from "./handoffs"
 import { opRegistrationFee, opConsultationFee } from "./opFees"
 import { apiFetch } from "../lib/api"
@@ -56,6 +58,7 @@ import { PharmacyDatabase } from "./pharmacyDb"
 export type DepartmentType = "Emergency" | "Inpatient" | "ICU" | "Outpatient" | "Radiology" | "Laboratory" | "Surgery" | "Pharmacy"
 
 export interface InvoiceItem {
+  doctor?: string
   id: string
 
   description: string
@@ -350,7 +353,7 @@ export interface DepartmentChargeRecord {
 export interface EncounterChargeSummary {
   encounterId: string
 
-  encounterType: "Outpatient" | "Emergency" | "Inpatient Ward" | "ICU" | "Surgery" | "Laboratory" | "Radiology"
+  encounterType: "Outpatient" | "Emergency" | "Inpatient Ward" | "ICU" | "Surgery" | "Laboratory" | "Radiology" | "Pharmacy Dispense"
 
   department: DepartmentType
 
@@ -806,7 +809,7 @@ export function cleanEnc(val?: string): string {
 
 export function matchesEncounter(
   item: { encounterId?: string; opNumber?: string; umr?: string; mrn?: string },
-  enc: { id: string; opNumber?: string; umr?: string }
+  enc: { id?: string; opNumber?: string; umr?: string }
 ): boolean {
   const itemUmr = normalizeUmr(item.umr || item.mrn)
   const encUmr = normalizeUmr(enc.umr)
@@ -1299,7 +1302,7 @@ const INITIAL_HOSPITAL_CLAIMS: ClaimRecord[] = []
 
 /** Insured IP/ICU/surgery bill that has no hand-made split: insurer covers every line, patient pays nothing. */
 function withDefaultCashlessSplit(c: ClaimRecord): ClaimRecord {
-  const insured = !!c.insuranceProvider && c.insuranceProvider !== "Self-Pay"
+  const insured = hasSponsor(c.insuranceProvider)
   if (!insured || !isCashlessEligible(c) || c.status === "Paid" || c.status === "Voided") return c
   if (c.tpa?.settledAt) return c // settled: leave the record as it was
   const items = c.items || []
@@ -1318,6 +1321,31 @@ function withDefaultCashlessSplit(c: ClaimRecord): ClaimRecord {
   }
 }
 
+const recordNumber = (v?: string) => (v || "").toLowerCase().replace("umr", "").replace("p-", "").trim()
+
+/** The same person: by record number when both have one, otherwise by the whole name. Never by part of either. */
+function samePatient(a: { name?: string; mrn?: string }, b: { name?: string; mrn?: string }): boolean {
+  const [x, y] = [recordNumber(a.mrn), recordNumber(b.mrn)]
+  if (x && y) return x === y
+  const name = (v?: string) => (v || "").toLowerCase().replace(/\s+/g, " ").trim()
+  return !!name(a.name) && name(a.name) === name(b.name)
+}
+
+/** What a paid bill releases: only the payer's own order, and only what the bill charges for. */
+function releasedBy(claim: { patientName?: string; mrn?: string; patientId?: string; items?: { id?: string; description?: string }[] } | undefined) {
+  const billed = (claim?.items || []).map((i) => (i.description || "").toLowerCase().trim()).filter(Boolean)
+  const theirs = (name?: string, mrn?: string) => !!claim && samePatient({ name, mrn }, { name: claim.patientName, mrn: claim.mrn || claim.patientId })
+  const charged = (name?: string) => {
+    const n = (name || "").toLowerCase().trim()
+    return !!n && billed.some((d) => d === n || d.includes(n))
+  }
+  return {
+    theirs,
+    allCharged: (names: (string | undefined)[]) => names.filter((n) => (n || "").trim()).length > 0 && names.filter((n) => (n || "").trim()).every(charged),
+    study: (s: { id?: string; study?: string }) => (claim?.items || []).some((i) => i.id === `ITEM-RAD-${s.id}`) || charged(s.study),
+  }
+}
+
 export class BillingDatabase {
   private static _cachedRadStudies: RadiologyStudyRecord[] | null = null
   private static _radStudiesCacheTime = 0
@@ -1328,7 +1356,7 @@ export class BillingDatabase {
     this._radStudiesCacheTime = 0
   }
 
-  private static load<T,>(key: string, fallback: T): T {
+  static load<T,>(key: string, fallback: T): T {
     try {
       const raw = volatileGetItem(key)
       if (!raw) return fallback
@@ -1543,7 +1571,7 @@ export class BillingDatabase {
             const paid = existing.paidAmount || existing.amountPaid || 0
             // A bill already split with insurance keeps its split: the bed charge that is added is the patient's (it is
             // not in the insurer's share), and the insurer's part is never added back onto what the patient owes.
-            const split = !!existing.tpa?.billedAt && !!existing.insuranceProvider && existing.insuranceProvider !== "Self-Pay"
+            const split = !!existing.tpa?.billedAt && hasSponsor(existing.insuranceProvider)
             const covered = currentItems.reduce((acc, it) => acc + Number(it.insuranceCovered || 0), 0)
             const recovered = (existing.tpa?.shortfallTo === "patient" ? Number(existing.tpa?.deduction || 0) : 0) + Number(existing.tpa?.extraPatientRecovery || 0)
             const insurancePortion = split ? Math.max(0, covered - recovered) : existing.insurancePortion
@@ -1553,7 +1581,7 @@ export class BillingDatabase {
 
             claims[existingIdx] = {
               ...existing,
-              encounterId: existing.encounterId || b.encounter_id || `ENC-IP-${pId}`,
+              encounterId: existing.encounterId || String(b.encounter_id || `ENC-IP-${pId}`),
               ward: b.ward || existing.ward,
               bedNumber: `${b.room_no || "R1"}-${b.bed_no || "B1"}`,
               items: currentItems,
@@ -1602,7 +1630,7 @@ export class BillingDatabase {
           const newClaim: ClaimRecord = {
             id: `CLM-${claimNum}`,
             invoiceNo: `INV-2026-${String(invNum).padStart(4, "0")}`,
-            encounterId: b.encounter_id || `ENC-IP-${pId}`,
+            encounterId: String(b.encounter_id || `ENC-IP-${pId}`),
             patientId: pId,
             patientName: pName,
             mrn: pId,
@@ -1628,7 +1656,7 @@ export class BillingDatabase {
             paidAmount: 0,
             balanceDue: expectedIpTotal,
             patientPortion: expectedIpTotal,
-            insuranceProvider: "Self-Pay",
+            insuranceProvider: PAYER_NOT_RECORDED,
             insurancePortion: 0,
             payments: [],
             diagnosisCodes: [],
@@ -1686,7 +1714,7 @@ export class BillingDatabase {
       let changed = false
       claims = claims.map((c) => {
         const insured =
-          (c.insuranceProvider && c.insuranceProvider !== "Self-Pay") ||
+          hasSponsor(c.insuranceProvider) ||
           (c.insurancePortion || 0) > 0 ||
           !!c.tpa
         if (!insured || c.status === "Paid" || isCashlessEligible(c)) return c
@@ -1934,7 +1962,7 @@ export class BillingDatabase {
             department,
             carePathway,
             dateOfService: OpReportsService.getEncounterDate(enc) || (enc as any).createdAt?.split("T")[0] || visitAt.split("T")[0],
-            insuranceProvider: existingClaim?.insuranceProvider || "Self-Pay",
+            insuranceProvider: existingClaim?.insuranceProvider || PAYER_NOT_RECORDED,
             policyNumber: existingClaim?.policyNumber || "N/A",
             status: isFullyPaid ? "Paid" : amountPaid > 0 && balanceDue > 0 ? "Partially Paid" : "Pending",
             attendingDoctor: enc.assignedDoctor || "Attending Doctor",
@@ -2101,7 +2129,7 @@ export class BillingDatabase {
             department: "Outpatient",
             carePathway: `${enc.dept} Consultation (${encOp})`,
             dateOfService: OpReportsService.getEncounterDate(enc) || (enc as any).createdAt?.split("T")[0] || visitAt.split("T")[0],
-            insuranceProvider: "Self-Pay",
+            insuranceProvider: PAYER_NOT_RECORDED,
             policyNumber: "N/A",
             status: isFullyPaid ? "Paid" : amountPaid > 0 && balanceDue > 0 ? "Partially Paid" : "Pending",
             attendingDoctor: enc.assignedDoctor || "OP Physician",
@@ -2274,7 +2302,7 @@ export class BillingDatabase {
           department,
           carePathway,
           dateOfService: (primary.orderDate || primary.ordered || primary.createdAt || "").split("T")[0].split(" · ")[0] || new Date().toISOString().split("T")[0],
-          insuranceProvider: "Self-Pay",
+          insuranceProvider: PAYER_NOT_RECORDED,
           policyNumber: "N/A",
           status: isPaid ? "Paid" : "Draft",
           attendingDoctor: primary.doctorName || primary.provider || "Attending Specialist",
@@ -2396,7 +2424,7 @@ export class BillingDatabase {
       )
       let status = claim.status
 
-      const isIns = (claim.insuranceProvider && claim.insuranceProvider !== "Self-Pay") || (claim.insurancePortion || 0) > 0 || !!claim.tpa
+      const isIns = hasSponsor(claim.insuranceProvider) || (claim.insurancePortion || 0) > 0 || !!claim.tpa
       const isInsSettled = isIns && (!!claim.tpa?.settledAt || claim.status === "Paid")
 
       if (!isIns) {
@@ -2557,17 +2585,17 @@ export class BillingDatabase {
         const claimStatus: ClaimStatus = (balDue === 0 && total > 0) ? "Paid" : "Ready"
 
         const patId = pb.uhid || pb.patientId || ""
-        let patientAge = 35
-        let patientGender = "Other"
-        let patientPhone = "9876543210"
+        // unknown demographics stay blank: nothing is made up for a bill
+        let patientAge = 0
+        let patientGender = ""
+        let patientPhone = ""
         let patientName = pb.patientName || "Walk-in Patient"
 
         try {
           const encs = db.getEncounters()
-          const matchedEnc = encs.find((e) =>
-            (patId && (e.umr === patId || e.id === patId || e.opNumber === patId)) ||
-            (patientName && e.patientName.toLowerCase().trim() === patientName.toLowerCase().trim())
-          )
+          const matchedEnc =
+            encs.find((e) => Boolean(patId) && (e.umr === patId || e.id === patId || e.opNumber === patId)) ||
+            encs.find((e) => matchPatient({ ids: [e.umr], name: e.patientName }, { ids: [patId], name: pb.patientName }))
           if (matchedEnc) {
             patientAge = matchedEnc.age || patientAge
             patientGender = matchedEnc.gender || matchedEnc.sex || patientGender
@@ -2594,7 +2622,7 @@ export class BillingDatabase {
           attendingPhysician: pb.doctorName || "Pharmacy Dispenser",
           diagnosisCodes: [],
           primaryDiagnosis: "Prescription Dispensing",
-          insuranceProvider: "Self-Pay",
+          insuranceProvider: PAYER_NOT_RECORDED,
           insurancePortion: 0,
           patientPortion: total,
           subtotal: total,
@@ -2751,8 +2779,7 @@ export class BillingDatabase {
     if (
       data.department &&
       !isCashlessEligible({ department: data.department, carePathway: data.carePathway }) &&
-      data.insuranceProvider &&
-      data.insuranceProvider !== "Self-Pay"
+      hasSponsor(data.insuranceProvider)
     ) {
       data = {
         ...data,
@@ -2794,7 +2821,8 @@ export class BillingDatabase {
 
     // Calculate insurance & patient portions
 
-    const isSelfPay = (data.insuranceProvider || "Self-Pay") === "Self-Pay"
+    // With no sponsor recorded the whole bill is the patient's, whether or not self-pay was ever chosen.
+    const isSelfPay = !hasSponsor(data.insuranceProvider)
 
     const insurancePortion = isSelfPay
       ? 0
@@ -2899,10 +2927,10 @@ export class BillingDatabase {
 
       bedId: data.bedId,
 
-      insuranceProvider: data.insuranceProvider || "Self-Pay",
+      insuranceProvider: data.insuranceProvider || PAYER_NOT_RECORDED,
 
       policyNumber:
-        data.policyNumber || (isSelfPay ? "N/A - Self Pay" : "POL-UNSPECIFIED"),
+        data.policyNumber || (data.insuranceProvider === SELF_PAY ? "N/A - Self Pay" : isSelfPay ? "" : "POL-UNSPECIFIED"),
 
       preAuthCode: data.preAuthCode,
 
@@ -3002,7 +3030,7 @@ export class BillingDatabase {
             }),
           }).catch(() => {})
         }
-        if (newClaim.insuranceProvider && newClaim.insuranceProvider !== "Self-Pay") {
+        if (hasSponsor(newClaim.insuranceProvider)) {
           apiFetch("/api/billing/claims", {
             method: "POST",
             body: JSON.stringify({
@@ -3057,8 +3085,7 @@ export class BillingDatabase {
 
     const totalAmount = Math.max(0, subtotal - discount + tax)
 
-    const isSelfPay =
-      (updates.insuranceProvider || current.insuranceProvider) === "Self-Pay"
+    const isSelfPay = !hasSponsor(updates.insuranceProvider || current.insuranceProvider)
 
     const tpa = updates.tpa !== undefined ? updates.tpa : current.tpa
     const covered = items.reduce(
@@ -3141,7 +3168,7 @@ export class BillingDatabase {
     if (!claim) throw new Error("Claim not found")
 
     const newStatus: ClaimStatus =
-      claim.insuranceProvider === "Self-Pay" ? "Ready" : "Submitted"
+      hasSponsor(claim.insuranceProvider) ? "Submitted" : "Ready"
 
     const updated = this.updateClaim(id, {
       status: newStatus,
@@ -3451,7 +3478,7 @@ export class BillingDatabase {
 
     const provider =
       input?.provider?.trim() ||
-      (claim.insuranceProvider && claim.insuranceProvider !== "Self-Pay"
+      (hasSponsor(claim.insuranceProvider)
         ? claim.insuranceProvider
         : "Pending Insurance Assignment")
     const policyNumber =
@@ -3556,7 +3583,7 @@ export class BillingDatabase {
     const now = new Date().toISOString()
     const provider =
       input?.provider?.trim() ||
-      (claim.insuranceProvider && claim.insuranceProvider !== "Self-Pay"
+      (hasSponsor(claim.insuranceProvider)
         ? claim.insuranceProvider
         : "Pending Insurance Assignment")
     const copay = Math.max(0, patientShare)
@@ -4016,7 +4043,7 @@ export class BillingDatabase {
       // Claims Desk read the claim as settled.
       const awaitingInsurer = !!claim.tpa?.billedAt && !claim.tpa?.settledAt
       if (
-        claim.insuranceProvider === "Self-Pay" ||
+        !hasSponsor(claim.insuranceProvider) ||
         (claim.status === "Accepted" && !awaitingInsurer) ||
         claim.insurancePortion === 0
       ) {
@@ -4130,23 +4157,8 @@ export class BillingDatabase {
             const parsed = JSON.parse(rawOrders)
             let labChanged = false
             const updatedLab = parsed.map((o: any) => {
-              const matchEnc = (o.encounterId && updatedClaim.encounterId && (
-                o.encounterId.toLowerCase() === updatedClaim.encounterId.toLowerCase() ||
-                cleanEnc(o.encounterId) === cleanEnc(updatedClaim.encounterId) ||
-                (o.opNumber && cleanEnc(o.opNumber) === cleanEnc(updatedClaim.encounterId))
-              )) || (o.opNumber && updatedClaim.encounterId && (
-                o.opNumber.toLowerCase() === updatedClaim.encounterId.toLowerCase() ||
-                cleanEnc(o.opNumber) === cleanEnc(updatedClaim.encounterId)
-              ))
-              const matchInv = o.billing?.invoiceNo && (
-                (claim.invoiceNo && o.billing.invoiceNo.toLowerCase() === claim.invoiceNo.toLowerCase()) ||
-                o.billing.invoiceNo.toLowerCase() === (claim.id || "").toLowerCase()
-              )
-              const matchUmr = normalizeUmr(o.umr) && (
-                (claim.patientId && normalizeUmr(o.umr) === normalizeUmr(claim.patientId)) ||
-                (claim.mrn && normalizeUmr(o.umr) === normalizeUmr(claim.mrn))
-              )
-              if (matchEnc || matchInv || (matchUmr && o.billing?.status !== "Paid")) {
+              const released = releasedBy(updatedClaim)
+              if (o.billing?.status !== "Paid" && released.theirs(o.patientName, o.umr) && released.allCharged((o.tests || []).map((t: any) => t.name))) {
                 labChanged = true
                 return {
                   ...o,
@@ -4192,26 +4204,9 @@ export class BillingDatabase {
         const radStudies = this.load<RadiologyStudyRecord[]>(STORAGE_KEY_RAD_STUDIES, [])
         let radChanged = false
         radStudies.forEach((rs: any) => {
-          const matchInv = rs.invoiceNo && (
-            (claim.invoiceNo && rs.invoiceNo.toLowerCase() === claim.invoiceNo.toLowerCase()) ||
-            rs.invoiceNo.toLowerCase() === (claim.id || "").toLowerCase()
-          )
-          const matchEnc = (rs.encounterId && updatedClaim.encounterId && (
-            rs.encounterId.toLowerCase() === updatedClaim.encounterId.toLowerCase() ||
-            (rs.opNumber && rs.opNumber.toLowerCase() === updatedClaim.encounterId.toLowerCase())
-          )) || (rs.opNumber && updatedClaim.encounterId && rs.opNumber.toLowerCase() === updatedClaim.encounterId.toLowerCase())
-          const matchUmr = normalizeUmr(rs.umr || rs.mrn) && (
-            normalizeUmr(rs.umr || rs.mrn) === normalizeUmr(claim.patientId) ||
-            normalizeUmr(rs.umr || rs.mrn) === normalizeUmr(claim.mrn)
-          )
-          const matchStudyInClaim = (claim.items || []).some(
-            (it) => it.id === `ITEM-RAD-${rs.id}` ||
-              (((it.category as string) === "Radiology / Imaging" || (it.category as string) === "Radiology") &&
-                (it.description.toLowerCase().includes((rs.study || "").toLowerCase()) ||
-                 (rs.study && it.description.toLowerCase().includes(rs.study.toLowerCase()))))
-          )
+          const released = releasedBy(updatedClaim)
 
-          if ((matchEnc || matchInv || matchStudyInClaim || (matchUmr && rs.paymentStatus !== "Paid")) && rs.paymentStatus !== "Paid") {
+          if (released.theirs(rs.patient, rs.umr || rs.mrn) && released.study(rs) && rs.paymentStatus !== "Paid") {
             rs.paymentStatus = "Paid"
             rs.paymentStatusDisplay = "PAID"
             rs.isPaid = true
@@ -4290,6 +4285,8 @@ export class BillingDatabase {
             claim.patientName || claim.patientId,
             "Radiology",
             newPayment.receiptNo,
+            undefined,
+            claim.id,
           )
         }
         if (hasLab) {
@@ -4297,6 +4294,8 @@ export class BillingDatabase {
             claim.patientName || claim.patientId,
             "Laboratory",
             newPayment.receiptNo,
+            undefined,
+            claim.id,
           )
         }
       }
@@ -4320,6 +4319,8 @@ export class BillingDatabase {
     department: "Laboratory" | "Radiology",
     receiptNo?: string,
     optionalTestName?: string,
+    /** The bill that was paid. Without it the bill is found by the exact name, record number or visit given. */
+    claimId?: string,
   ): { success: boolean; updatedCount: number; message: string } {
     const targetName = (patientIdOrName || "").toLowerCase().trim();
     const targetMrn = targetName.replace("umr", "").replace("p-", "").trim();
@@ -4328,17 +4329,18 @@ export class BillingDatabase {
     let updatedCount = 0;
 
     // Resolve matching claim to get canonical details
-    const matchingClaim = this.getClaims().find((c) => {
-      const cName = (c.patientName || "").toLowerCase().trim();
-      const cMrn = (c.mrn || c.patientId || "").toLowerCase().replace("umr", "").replace("p-", "").trim();
-      const cEnc = (c.encounterId || "").toLowerCase().trim();
-      return (
-        cName === targetName ||
-        (targetName.length > 4 && (cName.includes(targetName) || targetName.includes(cName))) ||
-        (targetMrn && cMrn === targetMrn) ||
-        (targetName && cEnc === targetName)
-      );
-    });
+    const matchingClaim = claimId
+      ? this.getClaims().find((c) => c.id === claimId)
+      : this.getClaims().find((c) => {
+          const cName = (c.patientName || "").toLowerCase().trim();
+          const cMrn = recordNumber(c.mrn || c.patientId);
+          const cEnc = (c.encounterId || "").toLowerCase().trim();
+          return !!targetName && (cName === targetName || (!!cMrn && cMrn === targetMrn) || cEnc === targetName);
+        });
+
+    // A department is told "paid" only about that patient's own order for what the bill charges: never because a name or a record
+    // number merely contains another's ("PAT-1" is inside "PAT-12").
+    const released = releasedBy(matchingClaim);
 
     const resolvedMrn = matchingClaim?.mrn || matchingClaim?.patientId || targetMrn || "100999";
     const resolvedPatientName = matchingClaim?.patientName || patientIdOrName;
@@ -4353,17 +4355,7 @@ export class BillingDatabase {
       let labChanged = false;
 
       const updatedLabOrders = labOrders.map((lo) => {
-        const loName = (lo.patient || "").toLowerCase().trim();
-        const loMrn = (lo.mrn || lo.umr || "").toLowerCase().replace("umr", "").replace("p-", "").trim();
-        const loEnc = ((lo as any).encounterId || "").toLowerCase().trim();
-        const loInv = (lo.invoiceNo || "").toLowerCase().trim();
-
-        const matchName = targetName && (loName === targetName || (targetName.length > 4 && (loName.includes(targetName) || targetName.includes(loName))));
-        const matchMrn = targetMrn && loMrn && (loMrn === targetMrn || loMrn.includes(targetMrn) || targetMrn.includes(loMrn));
-        const matchEnc = resolvedEncounterId && loEnc && loEnc === resolvedEncounterId.toLowerCase();
-        const matchInv = matchingClaim?.invoiceNo && loInv && loInv === matchingClaim.invoiceNo.toLowerCase();
-
-        if (matchName || matchMrn || matchEnc || matchInv) {
+        if (released.theirs(lo.patient, lo.mrn || lo.umr) && (released.allCharged([lo.test]) || released.allCharged((lo.test || "").split(/[,+]/)))) {
           labChanged = true;
           updatedCount += 1;
           return {
@@ -4384,14 +4376,7 @@ export class BillingDatabase {
           if (rawOrders) {
             const parsed = JSON.parse(rawOrders);
             const updated = parsed.map((o: any) => {
-              const oName = (o.patientName || "").toLowerCase().trim();
-              const oUmr = (o.umr || "").toLowerCase().replace("umr", "").replace("p-", "").trim();
-              const oEnc = (o.encounterId || "").toLowerCase().trim();
-              const matchName = targetName && (oName === targetName || (targetName.length > 4 && (oName.includes(targetName) || targetName.includes(oName))));
-              const matchMrn = targetMrn && oUmr && (oUmr === targetMrn || oUmr.includes(targetMrn) || targetMrn.includes(oUmr));
-              const matchEnc = resolvedEncounterId && oEnc && oEnc === resolvedEncounterId.toLowerCase();
-
-              if (matchName || matchMrn || matchEnc) {
+              if (released.theirs(o.patientName, o.umr) && released.allCharged((o.tests || []).map((t: any) => t.name))) {
                 hasOrderChanged = true;
                 updatedCount = Math.max(updatedCount, (o.tests || []).length || 1);
                 return {
@@ -4597,27 +4582,7 @@ export class BillingDatabase {
 
       // Only match by exact invoice number, encounter ID, or specific study name if this claim has radiology items
       const updatedRadStudies = radStudies.map((rs) => {
-        const rsInv = (rs.invoiceNo || "").toLowerCase().trim();
-        const matchInv = matchingClaim?.invoiceNo && rsInv && rsInv === matchingClaim.invoiceNo.toLowerCase();
-
-        const rsEnc = ((rs as any).encounterId || "").toLowerCase().trim();
-        const matchEnc = resolvedEncounterId && rsEnc && rsEnc === resolvedEncounterId.toLowerCase();
-
-        // Also check if study name matches any item in the cleared invoice for this patient
-        const rsUmr = (rs.umr || rs.mrn || "").toLowerCase().trim();
-        const targetUmrClean = targetMrn ? targetMrn.toLowerCase().trim() : "";
-        const umrMatches = targetUmrClean && rsUmr && (rsUmr === targetUmrClean || rsUmr.includes(targetUmrClean));
-
-        const itemMatches = umrMatches && radItems.some((item) =>
-          rs.study && (
-            rs.study.toLowerCase() === item.description.toLowerCase() ||
-            rs.study.toLowerCase().includes(item.description.toLowerCase()) ||
-            item.description.toLowerCase().includes(rs.study.toLowerCase())
-          )
-        );
-
-        const hasRadInClaim = radItems.length > 0;
-        const shouldClear = hasRadInClaim && (matchInv || itemMatches || (matchEnc && itemMatches));
+        const shouldClear = released.theirs(rs.patient, rs.umr || rs.mrn) && released.study(rs);
 
         if (shouldClear) {
           radChanged = true;
@@ -4822,8 +4787,8 @@ export class BillingDatabase {
       const rsInv = (rs.invoiceNo || "").toLowerCase().trim();
       const rsEnc = ((rs as any).encounterId || "").toLowerCase().trim();
 
-      const matchName = targetName && (rsName === targetName || (targetName.length > 4 && (rsName.includes(targetName) || targetName.includes(rsName))));
-      const matchMrn = targetMrn && rsMrn && (rsMrn === targetMrn || rsMrn.includes(targetMrn) || targetMrn.includes(rsMrn));
+      const matchName = targetName && rsName === targetName;
+      const matchMrn = targetMrn && rsMrn && rsMrn === targetMrn;
       const matchInv = targetInvoice && rsInv && rsInv === targetInvoice;
       const matchEnc = targetEncounter && rsEnc && rsEnc === targetEncounter;
 
@@ -4841,10 +4806,8 @@ export class BillingDatabase {
             const oName = (o.patientName || "").toLowerCase().trim();
             const oUmr = (o.umr || "").toLowerCase().replace("umr", "").replace("p-", "").trim();
             const oEnc = (o.encounterId || "").toLowerCase().trim();
-            const matchName = targetName && (oName === targetName || (targetName.length > 4 && (oName.includes(targetName) || targetName.includes(oName))));
-            const matchMrn = targetMrn && oUmr && (oUmr === targetMrn || oUmr.includes(targetMrn) || targetMrn.includes(oUmr));
             const matchEnc = targetEncounter && oEnc && oEnc === targetEncounter;
-            if (matchName || matchMrn || matchEnc) {
+            if (matchEnc || samePatient({ name: oName, mrn: oUmr }, { name: claimContext?.patientName || targetName, mrn: claimContext?.mrn || claimContext?.patientId || targetMrn })) {
               (o.tests || []).forEach((t: any) => {
                 if (t.name && !extraLabTestNames.includes(t.name)) {
                   extraLabTestNames.push(t.name);
@@ -5731,7 +5694,7 @@ export class BillingDatabase {
         const hasSpecificStudy = syncedStudies.some(
           (other) =>
             other !== s &&
-            ((other.umr && s.umr && other.umr === s.umr) || (other.patient && s.patient && other.patient === s.patient)) &&
+            matchPatient({ ids: [other.umr, other.mrn], name: other.patient }, { ids: [s.umr, s.mrn], name: s.patient }) &&
             other.study !== "Diagnostic Imaging Study"
         )
         if (hasSpecificStudy) continue
@@ -5884,7 +5847,7 @@ export class BillingDatabase {
           department: "Outpatient",
           carePathway: `${payload.encounter.dept || "Outpatient"} Consultation & Diagnostic Investigations`,
           dateOfService: OpReportsService.getEncounterDate(payload.encounter as any) || new Date().toISOString().split("T")[0],
-          insuranceProvider: "Self-Pay",
+          insuranceProvider: PAYER_NOT_RECORDED,
           policyNumber: "N/A",
           status: "Draft",
           attendingDoctor: payload.doctor?.name || payload.encounter.assignedDoctor || "Attending Doctor",
@@ -6175,7 +6138,7 @@ export class BillingDatabase {
         department: "Radiology",
         carePathway: `Radiology Imaging — ${study.study}`,
         dateOfService: (study.orderDate || study.ordered || "").split(" · ")[0] || new Date().toISOString().split("T")[0],
-        insuranceProvider: "Self-Pay",
+        insuranceProvider: PAYER_NOT_RECORDED,
         policyNumber: "N/A",
         status: study.isPaid || study.paymentStatus === "Paid" ? "Paid" : "Draft",
         attendingDoctor: study.provider || "Attending Doctor",
@@ -6265,7 +6228,7 @@ export class BillingDatabase {
         department: "Laboratory",
         carePathway: `Laboratory Diagnostics (${order.id})`,
         dateOfService: order.createdAt ? order.createdAt.split("T")[0] : new Date().toISOString().split("T")[0],
-        insuranceProvider: "Self-Pay",
+        insuranceProvider: PAYER_NOT_RECORDED,
         policyNumber: "N/A",
         status: isPaid ? "Paid" : "Draft",
         attendingDoctor: order.doctorName || "Attending Specialist",
@@ -6879,7 +6842,7 @@ export class BillingDatabase {
       carePathway: "ER Emergency Clinical Care",
       dateOfService: nowIso.split("T")[0],
       encounterId: info.visitNo,
-      insuranceProvider: "Self-Pay",
+      insuranceProvider: PAYER_NOT_RECORDED,
       policyNumber: "",
       status: startTotal > 0 ? "Accepted" : "Draft",
       erSentToBilling: false,
@@ -7199,17 +7162,9 @@ export class BillingDatabase {
 
       const cName = (c.patientName || "").toLowerCase().trim()
 
+      // whole values only: "PAT-1" is inside "PAT-12", and a stay must never owe another patient's bill
       return (
-        (query &&
-          (pId === query ||
-            pMrn === mrnClean ||
-            encId === query ||
-            invNo === query ||
-            cId === query)) ||
-        (query.length >= 4 &&
-          (pId.includes(query) ||
-            encId.includes(query) ||
-            pMrn.includes(mrnClean))) ||
+        (!!query && (pId === query || pMrn === mrnClean || encId === query || invNo === query || cId === query)) ||
         (!query && nameQuery.length >= 3 && cName === nameQuery)
       )
     })
@@ -7425,7 +7380,7 @@ export class BillingDatabase {
         department: "Outpatient",
         carePathway: `${params.dept || "OP"} Consultation (${encOp})`,
         dateOfService: nowIso.slice(0, 10),
-        insuranceProvider: "Self-Pay",
+        insuranceProvider: PAYER_NOT_RECORDED,
         policyNumber: "N/A",
         status: "Ready",
         attendingDoctor: params.assignedDoctor || "OP Physician",
@@ -7709,6 +7664,14 @@ export class BillingDatabase {
     search?: string
 
     umr?: string
+
+    month?: number | ""
+
+    year?: number | ""
+
+    fromDate?: string
+
+    toDate?: string
   }): DepartmentChargeRecord[] {
     let charges = this.load<DepartmentChargeRecord[]>(
       STORAGE_KEY_DEPT_CHARGES,
@@ -8117,10 +8080,10 @@ export class BillingDatabase {
       customOptions?.insuranceProvider ||
       deptRecord.insuranceProvider
 
-    if (!payer)
+    if (payerClass(payer) === "UNKNOWN" || !payer)
       throw new Error("Payer not recorded. Record the insurer or Self-Pay before invoicing.")
 
-    const isSelfPay = payer === "Self-Pay"
+    const isSelfPay = !hasSponsor(payer)
 
     const mappedItems: InvoiceItem[] = deptRecord.items.map((it) => {
       const ins = isSelfPay ? 0 : Math.min(it.total, Number(it.insuranceCovered) || 0) // coverage comes from the insurance record, never an assumed 80%
@@ -8244,7 +8207,7 @@ export class BillingDatabase {
       allItems.push(...c.items)
     })
 
-    const isSelfPay = primary.insuranceProvider === "Self-Pay"
+    const isSelfPay = !hasSponsor(primary.insuranceProvider)
 
     const mappedItems = allItems.map((it) => {
       const ins = isSelfPay ? 0 : Math.min(it.total, Number(it.insuranceCovered) || 0)
@@ -8366,7 +8329,7 @@ export class BillingDatabase {
 
     let matchedPhone = "+91 98765 43210"
 
-    let matchedPayer = "Self-Pay"
+    let matchedPayer: string = PAYER_NOT_RECORDED
 
     let matchedPolicy = "N/A"
 
@@ -8429,7 +8392,7 @@ export class BillingDatabase {
 
       matchedPhone = exactOp.phone
 
-      matchedPayer = (exactOp as any).insurance || "Self-Pay"
+      matchedPayer = (exactOp as any).insurance || PAYER_NOT_RECORDED
     } else if (exactEr) {
       matchedUmr = exactEr.patient_id
 
@@ -9072,7 +9035,7 @@ export class BillingDatabase {
     }
 
     claims.forEach((c) => {
-      const payer = c.insuranceProvider || "Self-Pay"
+      const payer = c.insuranceProvider || PAYER_NOT_RECORDED
 
       if (!payerMap[payer]) {
         payerMap[payer] = { count: 0, amount: 0, color: "#64748B" }

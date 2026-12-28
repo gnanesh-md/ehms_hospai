@@ -188,7 +188,8 @@ export default function InsuranceCaseDetailView({
         ? `${inr(effectiveClaimAmt)} · Docs Incomplete`
         : "Pending / Unavailable"
   const stayDays = (() => {
-    const a = (clinicalCtx.admissionDate || c.admissionDate) ? new Date(clinicalCtx.admissionDate || c.admissionDate).getTime() : NaN
+    const admitted = clinicalCtx.admissionDate || c.admissionDate
+    const a = admitted ? new Date(admitted).getTime() : NaN
     if (Number.isNaN(a)) return null
     const e = c.dischargeDate ? new Date(c.dischargeDate).getTime() : Date.now()
     return Math.max(1, Math.ceil((e - a) / 86400000))

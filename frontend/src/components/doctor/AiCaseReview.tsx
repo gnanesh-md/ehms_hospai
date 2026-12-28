@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import ReviewProgress from "./ReviewProgress"
 import { buildNarrative } from "../../lib/reviewNarrative"
+import { reviewLimitations } from "../../lib/reviewLimitations"
 import { symptomsNamed } from "../../lib/clinicalNote"
 import { formatAnswer, type AnswerValue } from "../../lib/aiQuestionAnswer"
 import { buildTurn, type TranscriptTurn } from "../../lib/medicalVoiceAI"
@@ -22,6 +23,13 @@ const MARKS: Record<string, string> = {
   caution: "bg-[#FEF3C7] text-[#92400E]",
   good: "bg-[#D1FAE5] text-[#065F46]",
   key: "bg-[#E0E7FF] text-[#3730A3]",
+}
+
+const INVESTIGATION = {
+  supported: { label: "Supported by a reference", style: "bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]" },
+  requires_review: { label: "Review this order", style: "bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]" },
+  insufficient_evidence: { label: "Insufficient evidence (not a pass)", style: "bg-[#F1F5F9] text-[#475569] border-[#CBD5E1]" },
+  not_assessed: { label: "Not assessed", style: "bg-[#F1F5F9] text-[#475569] border-[#CBD5E1]" },
 }
 
 const SEVERITY_STYLE: Record<string, string> = {
@@ -62,6 +70,7 @@ export default function AiCaseReview({
 }) {
   const [review, setReview] = useState<CaseReview | null>(null)
   const [loading, setLoading] = useState(false)
+  const cancelRef = useRef<AbortController | null>(null)
   const [stages, setStages] = useState<ReviewStage[]>([])
   const [askedFor, setAskedFor] = useState("")
   const [answered, setAnswered] = useState<string[]>([])
@@ -81,7 +90,8 @@ export default function AiCaseReview({
     setDecision(null)
     setDecisionError(false)
     const asked = signature
-    const result = await requestCaseReview(input, { onStages: setStages })
+    cancelRef.current = new AbortController()
+    const result = await requestCaseReview(input, { onStages: setStages, signal: cancelRef.current.signal })
     setReview(result)
     setOpen(true)
     setTab("overview")
@@ -284,8 +294,34 @@ export default function AiCaseReview({
           </div>
           {review.status === "unavailable" && (
             <p className="text-[12px] text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] rounded-lg px-3 py-2">
-              The AI part of the review is not available right now. The findings above are unaffected.
+              {review.reason === "cancelled" ? "You cancelled the AI part of this review." : "The AI part of the review is not available right now."} The findings above are unaffected.
             </p>
+          )}
+
+          {reviewLimitations(review, input.investigations ?? []).length > 0 && (
+            <div className="rounded-lg bg-[#FFFBEB] border border-[#FDE68A] px-3 py-2">
+              {heading("Limits of this assessment")}
+              <ul className="mt-1 list-disc pl-5 text-[12px] text-[#92400E] space-y-0.5">
+                {reviewLimitations(review, input.investigations ?? []).map((line) => <li key={line}>{line}</li>)}
+              </ul>
+            </div>
+          )}
+
+          {(review.investigation_reviews?.length ?? 0) > 0 && (
+            <div className="space-y-1.5">
+              {heading("Investigations ordered")}
+              {review.investigation_reviews!.map((t) => (
+                <div key={t.test} className="rounded-lg bg-white border border-[#E2E8F0] px-3 py-1.5">
+                  <span className="text-[13px] font-semibold text-[#0F172A]">{t.test}</span>
+                  <span className={`ml-2 text-[10.5px] font-bold border px-2 py-0.5 rounded ${INVESTIGATION[t.assessment].style}`}>{INVESTIGATION[t.assessment].label}</span>
+                  {t.reason && <p className="text-[12px] text-[#334155] mt-0.5">{t.reason}</p>}
+                  {t.basis.map((b) => <p key={b} className="text-[11.5px] text-[#64748B]">{b}</p>)}
+                  {t.claim_check === "not_run" && <p className="text-[11px] text-[#92400E]">The source was not re-checked for this statement. Please verify.</p>}
+                  {t.on_file.map((f) => <p key={`${f.value}${f.date}`} className="text-[11.5px] font-semibold text-[#92400E]">Already on file{f.date ? ` (${f.date})` : ""}: {f.value}</p>)}
+                  {t.evidence.length > 0 && <p className="text-[11px] text-[#94A3B8]">Evidence:{t.evidence.map((id) => chip(id, "cited"))}</p>}
+                </div>
+              ))}
+            </div>
           )}
 
           {review.conclusion && (
@@ -515,7 +551,7 @@ export default function AiCaseReview({
                 </div>
               )}
 
-              {review.alternatives.length > 0 && (
+              {(review.alternatives.length > 0 || (review.alternatives_withdrawn?.length ?? 0) > 0) && (
                 <div>
                   {heading("Alternatives to consider")}
                   <ul className="mt-1 space-y-0.5 text-[12.5px] text-[#334155]">
@@ -525,9 +561,15 @@ export default function AiCaseReview({
                         <span className="font-semibold text-[#0F172A]">{alt.option}</span>
                         {alt.reason && <span> · {alt.reason}</span>}
                         {alt.evidence.length > 0 ? alt.evidence.map((id) => chip(id, "cited")) : <span className="ml-1 text-[10.5px] text-[#94A3B8]">the AI's own suggestion</span>}
+                        {alt.safety_checked === false && <span className="ml-1 text-[10.5px] font-semibold text-[#92400E]">not fully safety-checked</span>}
                       </li>
                     ))}
                   </ul>
+                  {(review.alternatives_withdrawn ?? []).map((alt) => (
+                    <p key={alt.option} className="mt-0.5 text-[11.5px] text-[#64748B]">
+                      {alt.option} was suggested and withdrawn by the safety engine: {alt.reason}
+                    </p>
+                  ))}
                 </div>
               )}
 
@@ -586,6 +628,9 @@ export default function AiCaseReview({
           {review && (
             <button type="button" onClick={() => { setOpen(true); setTab("overview") }} className="h-8 px-3 rounded-lg border border-[#C4B5FD] bg-white text-[#5B21B6] text-[12px] font-bold cursor-pointer">Open full review</button>
           )}
+          {loading && (
+            <button type="button" onClick={() => cancelRef.current?.abort()} className="h-8 px-3 rounded-lg border border-[#CBD5E1] bg-white text-[#475569] text-[12px] font-bold cursor-pointer">Cancel review</button>
+          )}
           <button type="button" onClick={run} disabled={loading} className="h-8 px-3 rounded-lg bg-[#7C3AED] text-white text-[12px] font-bold hover:bg-[#6D28D9] disabled:opacity-50 cursor-pointer">
             {loading ? "Reviewing…" : review ? "Review again" : "Review with AI"}
           </button>
@@ -608,7 +653,7 @@ export default function AiCaseReview({
       )}
       {review && (
         <div className={`rounded-lg bg-white border border-[#E2E8F0] px-3 py-2 text-[12.5px] text-[#0F172A] ${stale ? "opacity-60" : ""}`}>
-          <p><b className={critical.length ? "text-[#B91C1C]" : ""}>{critical.length ? "⚠ " : ""}{verdict}.</b> {review.status === "unavailable" ? "The AI part is not available right now." : ""} {review.conclusion}</p>
+          <p><b className={critical.length ? "text-[#B91C1C]" : ""}>{critical.length ? "⚠ " : ""}{verdict}.</b> {review.status !== "unavailable" ? "" : review.reason === "cancelled" ? "You cancelled the AI part." : "The AI part is not available right now."} {review.conclusion}</p>
           {openQuestions.length > 0 && <p className="text-[#92400E] mt-0.5">{openQuestions.length} question{openQuestions.length > 1 ? "s" : ""} would sharpen this review.</p>}
           {decision && <p className="text-[#047857] font-semibold mt-0.5">Recorded: {DECISIONS.find((d) => d.value === decision)?.label}</p>}
         </div>

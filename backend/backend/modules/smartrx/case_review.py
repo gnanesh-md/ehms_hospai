@@ -15,6 +15,7 @@ The doctor's screen receives a fixed shape, always labelled advisory.
 import re
 
 from . import case_review_schema as schema
+from . import investigation_review
 
 MAX_CONCERNS, MAX_GAPS, MAX_ALTERNATIVES, MAX_QUESTIONS = 8, 6, 6, 5
 
@@ -39,7 +40,9 @@ SYSTEM_PROMPT = (
     "\"positive_observations\" (a prescribing decision that is well supported and why it helps this patient: {\"medicine\", \"observation\", \"benefit\", \"evidence\"}; empty if none is supported by REFERENCE DATA), "
     "\"concerns\" ({\"medicine\" or null, \"severity\": \"info\"|\"watch\"|\"important\", \"title\" max 10 words, \"detail\" max 30 words, \"evidence\"}), "
     "\"gaps\" (strings: information or investigations missing that would change the choice), "
-    "\"investigations\" (array of {\"test\", \"reason\"}: monitoring or tests worth considering), "
+    "\"investigation_reviews\" (for EVERY investigation ordered: {\"test\" exactly as ordered, \"assessment\": \"supported\"|\"requires_review\"|\"insufficient_evidence\", "
+    "\"reason\" max 30 words (why it helps or does not help for THIS patient), \"evidence\"}), "
+    "\"investigations\" (array of {\"test\", \"reason\"}: monitoring or further tests worth considering that were not ordered), "
     "\"alternatives\" ({\"instead_of\" exact prescribed name, \"option\", \"reason\", \"evidence\"}), "
     "\"symptom_matches\" ({\"symptom\": a symptom the patient HAS, \"note\": how it bears on a medicine or disease, \"evidence\"}), "
     "\"questions\" (max 5 of {\"text\", \"symptom\" 1-3 words, \"why\", \"answer_type\": \"yes_no\"|\"number\"|\"date\"|\"text\"|\"choice\", \"choices\" for choice, \"unit\" for number, \"evidence\"}; "
@@ -172,7 +175,7 @@ def deterministic_view(result) -> dict:
             "rule_set_version": (result or {}).get("rule_set_version"), "alerts": alerts}
 
 
-def assemble(raw_json, *, facts, deterministic, prescribed, resolved=None, known_symptoms=None) -> dict:
+def assemble(raw_json, *, facts, deterministic, prescribed, resolved=None, known_symptoms=None, ordered=(), snapshot=None) -> dict:
     """The model's JSON, validated against the facts and the engine, as the report the doctor sees. Raises ValueError for a non-object."""
     import json
 
@@ -298,7 +301,8 @@ def assemble(raw_json, *, facts, deterministic, prescribed, resolved=None, known
     report = {
         "summary": _clip(data.get("summary"), 400), "condition_reviews": conditions, "medicine_reviews": medicine_reviews,
         "positive_observations": positives, "concerns": concerns, "unverified_observations": unverified, "gaps": gaps,
-        "investigations": investigations, "alternatives": alternatives, "symptom_matches": matches, "questions": questions,
+        "investigations": investigations, "investigation_reviews": investigation_review.assess(data.get("investigation_reviews"), list(ordered),
+            facts_by_id=by_id, support=support, snapshot=snapshot), "alternatives": alternatives, "symptom_matches": matches, "questions": questions,
         "fact_reviews": fact_reviews, "rejected_positive_count": rejected,
         # The model's opening paragraph is its own wording: it is shown labelled as such. The conclusion below is built from validated findings.
         "summary_validated": False,
@@ -357,6 +361,9 @@ def claims_of(report, by_id):
         claims.append(("concern", i, f"{c['title']}. {c['detail']}".strip(), [(e, by_id[e]["text"]) for e in c["evidence"] if e in by_id]))
     for i, p in enumerate(report["positive_observations"]):
         claims.append(("positive", i, f"{p['observation']}. {p['benefit']}".strip(), [(e, by_id[e]["text"]) for e in p["evidence"] if e in by_id]))
+    for i, t in enumerate(report.get("investigation_reviews") or []):
+        if t["assessment"] == "supported":
+            claims.append(("investigation", i, f"{t['test']}: {t['reason']}", [(e, by_id[e]["text"]) for e in t["evidence"] if e in by_id]))
     return claims
 
 
@@ -392,5 +399,17 @@ def apply_claim_checks(report, by_id, verdicts):
             rejected += 1
             report["rejected_positive_count"] = report.get("rejected_positive_count", 0) + 1
     report["positive_observations"] = kept_positive
+    for i, t in enumerate(report.get("investigation_reviews") or []):
+        if t["assessment"] != "supported":
+            continue
+        v = (verdicts or {}).get(("investigation", i))
+        texts = [by_id[e]["text"] for e in t["evidence"] if e in by_id]
+        if verdicts is None:
+            t["claim_check"] = "not_run"
+        elif v and v.get("supported") and _norm(v.get("quote")) and any(_norm(v["quote"]) in _norm(x) for x in texts):
+            t.update({"claim_check": "verified", "quote": v["quote"][:300]})
+        else:
+            rejected += 1
+            t.update({"assessment": "insufficient_evidence", "evidence": [], "basis": ["The cited text does not clearly support this statement."]})
     report["claim_check"] = "not_run" if verdicts is None else "run"
     return rejected

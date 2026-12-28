@@ -279,6 +279,66 @@ def test_a_signed_in_users_hospital_becomes_the_requests_tenant(monkeypatch):
         assert db.get_current_tenant() is None
 
 
+# ---------------------------------------------------------------- SmartRx patient data -------------------------------
+
+SMARTRX_ROWS = {
+    "ai_review_session": ("id, hospital_id, patient_id, context_sha256, ai_status, snapshot, report", "gen_random_uuid(), %s, %s, 'x', 'ok', '{}', '{}'"),
+    "intervention_audit_log": ("hospital_id, patient_id, action_taken", "%s, %s, 'REMOVED'"),
+    "doctor_decision_log": ("hospital_id, patient_id, doctor_id, decision", "%s, %s, 'd', 'accept'"),
+    "hospital_antibiogram": ("hospital_id, organism, antibiotic, susceptibility_pct", "%s, %s, 'x', 50"),
+    "clinical_fact_version": ("hospital_id, patient_id, fact_uid, version, fact_type, fact_key, value_json, source_origin, verification_status, actor_id, actor_name",
+                              "%s, %s, gen_random_uuid()::text, 1, 't', 'k', '1', 'clinician_typed', 'VERIFIED', 'a', 'a'"),
+    "clinical_note_audit": ("hospital_id, patient_id, encounter_id, event_type, actor_id, actor_name", "%s, %s, 'e', 'CLINICAL_NOTE_EDITED', 'a', 'a'"),
+    "encounter_identity_reconciliation": ("hospital_id, original_patient_id, encounter_id, corrected_patient_id, reason, actor_id, actor_name",
+                                          "%s, %s, 'e', 'b', 'synthetic', 'a', 'a'"),
+}
+PATIENT_COLUMN = {"hospital_antibiogram": "organism", "encounter_identity_reconciliation": "original_patient_id"}
+
+
+@needs_rls
+def test_no_smartrx_table_with_a_hospital_is_left_outside_row_level_security():
+    with db.get_connection(admin=True) as conn:
+        cur = conn.cursor()
+        cur.execute("""SELECT c.relname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'hospital_id' AND NOT a.attisdropped
+                        WHERE c.relnamespace = 'smartrx'::regnamespace AND c.relkind IN ('r', 'p')
+                          AND NOT (c.relrowsecurity AND c.relforcerowsecurity) ORDER BY 1""")
+        outside = [r[0] for r in cur.fetchall()]
+    assert outside == ["rule_submission"]     # installation-wide knowledge review, not one hospital's data
+
+
+@needs_rls
+@pytest.mark.parametrize("table", sorted(SMARTRX_ROWS))
+def test_smartrx_patient_data_stays_in_its_hospital(two_hospitals, table):
+    a, b, marker = two_hospitals["a"], two_hospitals["b"], f"RLS-{two_hospitals['tag']}"
+    columns, values = SMARTRX_ROWS[table]
+    key = PATIENT_COLUMN.get(table, "patient_id")
+    insert = f"INSERT INTO smartrx.{table} ({columns}) VALUES ({values})"
+    mine = f"SELECT count(*) FROM smartrx.{table} WHERE {key} = %s"
+
+    def count(tenant):
+        with db.get_connection(tenant=tenant) as conn:
+            cur = conn.cursor()
+            cur.execute(mine, (marker,))
+            return cur.fetchone()[0]
+
+    try:
+        with db.get_connection(tenant=a) as conn:
+            conn.cursor().execute(insert, (a, marker))
+            conn.commit()
+        assert (count(a), count(b), count(None)) == (1, 0, 0)
+        with pytest.raises(Exception, match="row-level security"):
+            with db.get_connection(tenant=b) as conn:
+                conn.cursor().execute(insert, (a, marker))           # writing into someone else's hospital
+    finally:
+        with db.get_connection(admin=True, autocommit=True) as conn:
+            cur = conn.cursor()
+            if table == "intervention_audit_log":
+                from test_smartrx_api import purge_interventions     # append-only: the owner lifts the guard for test rows only
+                purge_interventions(cur, marker)
+            else:
+                cur.execute(f"DELETE FROM smartrx.{table} WHERE {key} = %s", (marker,))
+
+
 # ---------------------------------------------------------------- tables with no hospital_id of their own ----------
 
 # Global to the installation, not owned by one hospital; deploy/db/02_row_level_security.sql prints the reason for each.
@@ -374,3 +434,17 @@ def _owner_rows(sql, params=()):
         cur = conn.cursor()
         cur.execute(sql, params)
         return cur.fetchall()
+
+
+def test_a_cursor_opened_through_cur_connection_keeps_the_hospital():
+    """SmartRx reads a patient's records through `cur.connection`. The driver's own connection does not carry the hospital, so under
+    row-level security the case review saw no allergies, medicines or results on file."""
+    with db.get_connection(autocommit=True, tenant=7) as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT 1")
+        second = cur.connection.cursor()
+        second.execute("SELECT current_setting('app.current_hospital_id', true)")
+        assert second.fetchone()[0] == "7"
+        cur.connection.rollback()
+        second.execute("SELECT current_setting('app.current_hospital_id', true)")
+        assert second.fetchone()[0] == "7"

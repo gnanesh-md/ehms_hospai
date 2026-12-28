@@ -17,9 +17,9 @@ def generate_device_token() -> tuple[str, str, str]:
     return raw, hash_device_token(raw), raw[:12]
 
 
-def ensure_device_tables() -> None:
+def ensure_device_tables(owner: bool = False) -> None:
     """Create device registry, readings log, and dead-letter tables if absent."""
-    with get_connection() as conn:
+    with get_connection(admin=owner) as conn:
         cur = conn.cursor()
         if tables_exist(cur, "registered_devices", "device_readings_log", "device_dead_letter"):
             return
@@ -134,7 +134,15 @@ def authenticate_device_token(raw_token: str) -> dict | None:
         return None
     ensure_device_tables()
     token_hash = hash_device_token(raw_token.strip())
-    with get_connection() as conn:
+    # A device presents its key before anyone knows its hospital, and row-level security shows nothing without one. This function
+    # returns only the hospital of an exact key; the device is then read inside that hospital like everything else.
+    with get_connection(tenant=None) as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT public.system_device_hospital(?) AS hospital_id", (token_hash,))
+        hospital_id = cur.fetchone()[0]
+    if hospital_id is None:
+        return None
+    with get_connection(tenant=hospital_id) as conn:
         cur = conn.cursor()
         cur.execute(
             "SELECT * FROM registered_devices WHERE api_key_hash = ? AND enabled = TRUE",
@@ -364,15 +372,25 @@ def list_dead_letters(hospital_id: str, limit: int = 50) -> list[dict]:
 
 def list_pull_devices_due() -> list[dict]:
     ensure_device_tables()
-    with get_connection() as conn:
+    # The poller belongs to no hospital, and row-level security shows nothing without one: ask hospital by hospital.
+    with get_connection(tenant=None) as conn:
         cur = conn.cursor()
-        cur.execute(
-            """
-            SELECT * FROM registered_devices
-            WHERE enabled = TRUE
-              AND protocol = 'rest_pull'
-              AND endpoint_url IS NOT NULL
-              AND endpoint_url != ''
-            """
-        )
-        return [dict(r) for r in cur.fetchall()]
+        cur.execute("SELECT id FROM hospitals")
+        hospital_ids = [r[0] for r in cur.fetchall()]
+    due = []
+    for hospital_id in hospital_ids:
+        with get_connection(tenant=hospital_id) as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT * FROM registered_devices
+                WHERE hospital_id = ?
+                  AND enabled = TRUE
+                  AND protocol = 'rest_pull'
+                  AND endpoint_url IS NOT NULL
+                  AND endpoint_url != ''
+                """,
+                (hospital_id,),
+            )
+            due += [dict(r) for r in cur.fetchall()]
+    return due

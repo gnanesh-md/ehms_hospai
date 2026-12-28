@@ -7,7 +7,7 @@
  * Prices are whatever Administration set; an unpriced item is never given a made-up price.
  */
 import { BillingDatabase } from "./billingDb"
-import { LabOrderDatabase, priceForTest } from "./labOrdersDb"
+import { LabOrderDatabase, investigationPrice } from "./labOrdersDb"
 import { PharmacyDatabase, type AppPrescription } from "./pharmacyDb"
 import { handOff } from "./handoffs"
 import { getModalityForTest, getRoomForModality } from "../utils/testClassifier"
@@ -19,6 +19,10 @@ export interface Orderable {
   kind: "Laboratory" | "Radiology"
   group: string
   price: number
+  code?: string
+  aliases?: string[]
+  /** The doctor chose to send it without a price, for Reception to price. */
+  unpriced?: boolean
 }
 
 export interface RxLine {
@@ -47,6 +51,9 @@ export function ipEncounter(c: IpCase) {
 
 export function placeInvestigations(c: IpCase, doctor: DoctorAccount | undefined, picked: Orderable[], urgency: "Routine" | "STAT", notes: string) {
   if (!picked.length) throw new Error("Pick at least one test.")
+  // Never price by name: an item with no tariff goes only when the doctor said to send it unpriced.
+  const unresolved = picked.filter((p) => !(p.price > 0) && !p.unpriced)
+  if (unresolved.length) throw new Error(`No price is set for ${unresolved.map((p) => p.name).join(", ")}: choose a catalogue test or send it without a price.`)
   const enc = ipEncounter(c)
   const by = doctor?.name || c.attendingDoctorName || "Doctor"
   const labs = picked.filter((p) => p.kind === "Laboratory")
@@ -67,7 +74,7 @@ export function placeInvestigations(c: IpCase, doctor: DoctorAccount | undefined
       department: c.ward,
       diagnosis: c.reason || "",
       clinicalNotes: notes.trim() || undefined,
-      tests: labs.map((t) => ({ name: t.name, urgency })),
+      tests: labs.map((t) => ({ name: t.name, urgency, price: t.unpriced ? undefined : t.price, unpriced: t.unpriced })),
     })
   }
   const today = new Date().toISOString().slice(0, 10)
@@ -91,7 +98,8 @@ export function placeInvestigations(c: IpCase, doctor: DoctorAccount | undefined
         provider: by,
         status: "Orders",
         room: getRoomForModality(modality),
-        price: t.price || priceForTest(t.name),
+        price: investigationPrice(t),
+        unpriced: t.unpriced,
         paymentStatus: "Payment Pending",
         paymentStatusDisplay: "PENDING",
         isPaid: false,

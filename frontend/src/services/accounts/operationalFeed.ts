@@ -13,6 +13,7 @@
 // up is rejected by the server into the posting-exceptions queue for a person to
 // fix, rather than "corrected" here.
 
+import { hasSponsor } from "../../lib/payer"
 import { BillingDatabase, type ClaimRecord } from "../billingDb"
 import { PharmacyDatabase } from "../pharmacyDb"
 import type { PostingEvent, PostingResult } from "../../types/accounts"
@@ -29,7 +30,7 @@ function patientOf(claim: ClaimRecord) {
 }
 
 function hasInsurer(claim: ClaimRecord) {
-  return Boolean(claim.insuranceProvider) && claim.insuranceProvider !== "Self-Pay" && Number(claim.insurancePortion) > 0
+  return hasSponsor(claim.insuranceProvider) && Number(claim.insurancePortion) > 0
 }
 
 function billingEvents(): PostingEvent[] {

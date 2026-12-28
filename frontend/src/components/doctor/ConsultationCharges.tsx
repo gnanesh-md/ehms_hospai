@@ -1,5 +1,6 @@
+import { PAYER_NOT_RECORDED } from "../../lib/payer"
 import { useMemo, useState } from "react"
-import { priceForTest } from "../../services/labOrdersDb"
+import { investigationPrice } from "../../services/labOrdersDb"
 import { getDoctorConsultationFee } from "../../services/doctorMaster"
 import { isRadiologyTest } from "../../utils/testClassifier"
 import { Btn } from "../shared"
@@ -31,10 +32,6 @@ import type {
 
 // Amounts are never written here: the consultation fee is the doctor's own fee from Doctor Master, investigations
 // are priced from the hospital's diagnostic tariff (Administration > Rates & Charges), services from the rate master.
-function investigationPrice(name: string): number {
-  return priceForTest(name)
-}
-
 function investigationCategory(name: string, category?: string): InvoiceItem["category"] {
   return isRadiologyTest(name, category) ? "Radiology / Imaging" : "Laboratory"
 }
@@ -120,7 +117,7 @@ export default function ConsultationCharges({
       })),
       ...investigations.map((test, i) => {
         const inv = test.name
-        const price = investigationPrice(inv)
+        const price = investigationPrice(test)
         return {
           id: `ITM-INV-${i + 1}-${stamp}`,
           description: `Diagnostic Investigation: ${inv}`,
@@ -154,7 +151,7 @@ export default function ConsultationCharges({
         department: "Outpatient" as const,
         carePathway: `OP Consultation & Procedures (${patient.dept || doctor.specialty})`,
         dateOfService: new Date().toISOString().split("T")[0],
-        insuranceProvider: "Self-Pay",
+        insuranceProvider: PAYER_NOT_RECORDED,
         attendingDoctor: doctor.name,
         diagnosisCodes: icd10 ? [icd10] : [],
         items,
@@ -168,7 +165,7 @@ export default function ConsultationCharges({
 
       BillingDatabase.createDepartmentCharge({
         ...common,
-        // "Self-Pay" above is the OP invoice rule; the patient's payer is not known here.
+        // The patient's payer is not known here.
         insuranceProvider: undefined,
         subtotal: total,
         totalAmount: total,

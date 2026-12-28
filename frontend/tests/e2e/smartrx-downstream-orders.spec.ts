@@ -60,7 +60,12 @@ test("full consultation-to-order workflow: OP payment, prescription, duplicate g
   await recPage.getByPlaceholder("27").fill("36")
   const form = recPage.locator("select:visible")
   await form.nth(1).selectOption("Male")
-  await form.nth(3).selectOption({ index: 0 })
+  // book with this doctor: a visit left unassigned never reaches their queue
+  for (const select of await form.all()) {
+    // by value: the label carries the doctor's live status, which can change between reading and choosing
+    const option = select.locator("option", { hasText: "E2E Tester" })
+    if (await option.count()) await select.selectOption(await option.first().evaluate((o: HTMLOptionElement) => o.value))
+  }
   await recPage.locator("textarea:visible").fill("Fever and sore throat")
   await recPage.getByRole("button", { name: /Confirm & Send Patient Alert/ }).click()
   await expect(recPage.getByText(/Appointment booked for/).first()).toBeVisible({ timeout: 15_000 })
@@ -103,6 +108,10 @@ test("full consultation-to-order workflow: OP payment, prescription, duplicate g
   await expect(page.locator('input[value*="LFT"]')).toHaveCount(0)
 
   await page.getByText("Review & Send").first().click()
+  // an investigation the throwaway catalogue has no tariff for waits until the doctor says to send it anyway
+  const unresolved = page.getByRole("button", { name: /Send without a price|Send as written/ })
+  await page.waitForTimeout(1_500) // the imaging catalogue loads a moment after the screen
+  for (let i = 0; i < 4 && (await unresolved.count()) > 0; i++) await unresolved.first().click()
   const sendBoth = page.getByRole("button", { name: /Send both|Send all pending/ }).first()
   await expect(sendBoth).toBeVisible({ timeout: 20_000 })
   await expect(sendBoth).toBeEnabled({ timeout: 20_000 })
@@ -110,6 +119,10 @@ test("full consultation-to-order workflow: OP payment, prescription, duplicate g
 
   // Duplicate order prevention
   await expect(sendBoth).toBeDisabled({ timeout: 15_000 })
+
+  // Sending everything completes the consultation and returns to the board; reopen the finished visit before reading its timeline.
+  await expect(page.getByRole("tab", { name: "Live board" })).toHaveAttribute("aria-selected", "true", { timeout: 30_000 })
+  await page.getByRole("button", { name: /Patient MRN: .*Completed/ }).first().click()
 
   // Unified Timeline records order events
   await page.getByText("Unified Timeline").first().click()

@@ -173,6 +173,16 @@ const SPELLED: [RegExp, string][] = [
   [/\bl\s?f\s?t\b/gi, "LFT"],
   [/\bk\s?f\s?t\b/gi, "KFT"],
   [/\br\s?f\s?t\b/gi, "RFT"],
+  [/\be\s?g\s?f\s?r\b/gi, "eGFR"],
+  [/\bh\s?r\s?c\s?t\b/gi, "HRCT"],
+  [/\bm\s?r\s?c\s?p\b/gi, "MRCP"],
+  [/\be\s?r\s?c\s?p\b/gi, "ERCP"],
+  [/\bn\s?s\s?a\s?i\s?d\s?s?\b/gi, "NSAIDs"],
+  [/\bi\s?v\s?f\b/gi, "IVF"],
+  [/\bo\s?r\s?s\b/gi, "ORS"],
+  [/\bp\s?p\s?i\b/gi, "PPI"],
+  [/\ba\s?c\s?e\b(?=\s+(?:inhibitor|inhibitors|level))/gi, "ACE"],
+  [/\bh\.?\s?b\.?\b(?=\s+\d|\s*(?:is|was|of|:|-))/gi, "Hb"],
   [/\be\s?s\s?r\b/gi, "ESR"],
   [/\bc\s?r\s?p\b/gi, "CRP"],
   [/\bt\s?s\s?h\b/gi, "TSH"],
@@ -205,6 +215,8 @@ const SPELLED: [RegExp, string][] = [
 ]
 
 const UNIT_WORDS: [RegExp, string][] = [
+  [/\b(\d+(?:\.\d+)?)\s*(?:milli\s?grams?\s*per\s*deci\s?li(?:tre|ter)|mg\s*per\s*dl)\b/gi, "$1 mg/dL"],
+  [/\b(\d+(?:\.\d+)?)\s*(?:grams?\s*per\s*deci\s?li(?:tre|ter)|g\s*per\s*dl)\b/gi, "$1 g/dL"],
   [/\b(\d+(?:\.\d+)?)\s*milli\s?grams?\b/gi, "$1 mg"],
   [/\b(\d+(?:\.\d+)?)\s*micro\s?grams?\b/gi, "$1 mcg"],
   [/\b(\d+(?:\.\d+)?)\s*kilo\s?grams?\b/gi, "$1 kg"],
@@ -225,6 +237,8 @@ const SPOKEN_PUNCT: [RegExp, string][] = [
   [/\s*\b(?:full stop)\b\s*/gi, ". "],
   [/\s*\b(?:comma)\b\s*/gi, ", "],
   [/\s*\b(?:question mark)\b\s*/gi, "? "],
+  [/\s*\b(?:colon)\b\s*/gi, ": "],
+  [/\s*\b(?:semicolon)\b\s*/gi, "; "],
   [/\s*\b(?:new paragraph)\b\s*/gi, "\n\n"],
   [/\s*\b(?:new line|next line)\b\s*/gi, "\n"],
 ]
@@ -330,7 +344,7 @@ function tidy(text: string): string {
     .replace(/([.,;:?!])(?=[A-Za-z])/g, "$1 ")
     .replace(/ *\n */g, "\n")
     .trim()
-  t = t.replace(/(^|[.?!]\s+|\n)([a-z])/g, (_m, pre: string, ch: string) => pre + ch.toUpperCase())
+  t = t.replace(/(^|[.?!]\s+|\n)(?!eGFR\b)([a-z])/g, (_m, pre: string, ch: string) => pre + ch.toUpperCase())
   return t
 }
 
