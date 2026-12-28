@@ -1,3 +1,4 @@
+import { onlyPatientNamed, samePatient } from "../../lib/patientMatch"
 import React from "react"
 import { ExtendedRadiologyRecord, RadiologyWorkflowDb } from "../../services/radiologyWorkflowDb"
 import { db } from "../../services/db"
@@ -29,21 +30,15 @@ export default function PatientDetailsModal({
   // Look up real patient details
   const realPatient =
     db.getPatientByUmr(study.umr || "") ||
-    db.getPatients().find(
-      (p) =>
-        p.umr === study.umr ||
-        (p as any).mrn === study.mrn ||
-        p.name.toLowerCase() === study.patient.toLowerCase(),
-    )
+    db.getPatients().find((p) => (Boolean(study.umr) && p.umr === study.umr) || (Boolean(study.mrn) && (p as any).mrn === study.mrn)) ||
+    (study.umr || study.mrn ? undefined : onlyPatientNamed(study.patient, db.getPatients(), (p) => p.name, (p) => p.umr))
 
   // Look up real encounter if available
   const encounter = study.encounterId ? db.getEncounterById(study.encounterId) : null
 
   // All investigations for this patient
   const allPatientStudies = RadiologyWorkflowDb.getStudies().filter(
-    (s) =>
-      (study.umr && (s.umr === study.umr || s.mrn === study.umr)) ||
-      (study.patient && s.patient.toLowerCase() === study.patient.toLowerCase()),
+    (s) => samePatient({ ids: [s.umr, s.mrn], name: s.patient }, { ids: [study.umr, study.mrn], name: study.patient }),
   )
 
   const paymentInfo = RadiologyWorkflowDb.getPaymentStatusFromBilling(study)

@@ -617,17 +617,19 @@ export async function buildPatientHospitalizationJourney(
   } catch { }
   try {
     for (const rad of RadiologyDatabase.getStudies()) {
-      if (!matchesPatient(rad.patientId, undefined, rad.patientName)) continue
-      if (!inWindow(rad.reportedAt || rad.createdAt)) continue
-      const st = norm(rad.status)
-      if (st !== "completed" && st !== "reported" && !rad.reportedAt) continue
+      if (!matchesPatient(rad.umr, rad.mrn)) continue
+      // Only a finalised report goes into an insurance dossier.
+      const finalised = rad.status === "Final" || rad.normalizedReportStatus === "Finalized" || !!rad.finalizedAt
+      if (!finalised) continue
+      const finalisedAt = rad.finalizedAt || rad.completedAt || rad.createdAt
+      if (!inWindow(finalisedAt)) continue
       push({
         id: `rad-${rad.id}`,
-        timestamp: rad.reportedAt || rad.createdAt,
+        timestamp: finalisedAt,
         category: "Investigation",
         department: "Radiology",
-        title: `Radiology Completed: ${rad.studyName || rad.modality || "Imaging"}`,
-        subtitle: rad.findings || rad.impression || "Report finalized",
+        title: `Radiology Completed: ${rad.study || rad.modality || "Imaging"}`,
+        subtitle: (rad.impression?.length ? rad.impression : rad.findings ?? []).join("; ") || "Report finalized",
         status: "completed",
         badge: "Completed",
       })
@@ -646,7 +648,7 @@ export async function buildPatientHospitalizationJourney(
   }
   try {
     for (const p of PharmacyDatabase.getPrescriptions()) {
-      if (!matchesPatient(p.umr, undefined, p.patientName) || !inWindow(p.createdAt)) continue
+      if (!matchesPatient(p.patientId, p.uhid, p.patientName) || !inWindow(p.createdAt)) continue
       for (const item of p.items || []) {
         prescribedMeds.push({
           name: item.medicineName,
@@ -657,11 +659,11 @@ export async function buildPatientHospitalizationJourney(
       }
     }
     for (const b of PharmacyDatabase.getBills()) {
-      if (!matchesPatient(b.umr, undefined, b.patientName) || !inWindow(b.createdAt)) continue
+      if (!matchesPatient(b.patientId, b.uhid, b.patientName) || !inWindow(b.createdAt)) continue
       for (const item of b.items || []) {
         dispensedMeds.push({
           name: item.medicineName,
-          detail: `Qty ${item.quantity} · ₹${Number(item.total || 0).toLocaleString("en-IN")} (${b.invoiceNo})`,
+          detail: `Qty ${item.quantity} · ₹${Number(item.totalPrice || 0).toLocaleString("en-IN")} (${b.billNumber})`,
           at: b.createdAt,
           department: "Pharmacy (Dispensed)",
         })
@@ -809,10 +811,12 @@ export async function buildPatientHospitalizationJourney(
     })
   }
 
-  if (c.submittedAt || ["CLAIM_SUBMITTED", "APPROVED", "PARTIALLY_APPROVED", "SETTLEMENT_PENDING", "PAYMENT_RECEIVED", "RECONCILED", "CLOSED"].includes(c.status)) {
+  // The trail is newest first, so this is the latest (re)submission.
+  const claimSubmittedAt = c.auditTrail?.find((a) => a.newStatus === "CLAIM_SUBMITTED")?.timestamp
+  if (claimSubmittedAt || ["CLAIM_SUBMITTED", "APPROVED", "PARTIALLY_APPROVED", "SETTLEMENT_PENDING", "PAYMENT_RECEIVED", "RECONCILED", "CLOSED"].includes(c.status)) {
     push({
       id: "claim-submitted",
-      timestamp: c.submittedAt || c.updatedAt,
+      timestamp: claimSubmittedAt || c.updatedAt,
       category: "Insurance",
       department: "Insurance Desk",
       title: "Final Insurance Claim Submitted",

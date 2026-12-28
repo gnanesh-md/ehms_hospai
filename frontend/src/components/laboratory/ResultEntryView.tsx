@@ -165,7 +165,7 @@ export default function ResultEntryView({ initialOrder, initialTest, onComplete 
     setCultureRows((prev) => prev.filter((_, i) => i !== index))
   }
 
-  const handleSaveResult = (status: "Result Entered" | "Completed") => {
+  const handleSaveResult = (status: "In Progress" | "Result Entered") => {
     if (!selectedOrder || !selectedTest) return
 
     if (!isOrderPaid) {
@@ -200,9 +200,14 @@ export default function ResultEntryView({ initialOrder, initialTest, onComplete 
       return
     }
 
+    if (status === "In Progress") {
+      showToast(`✓ Draft saved for ${selectedTest.name}.`)
+      return
+    }
+
     // Check if there are other tests in this order that need results
     const otherPendingTests = saved.tests.filter(
-      (t) => t.id !== selectedTest.id && t.status !== "Completed" && t.status !== "Verified"
+      (t) => t.id !== selectedTest.id && !["Result Entered", "Completed", "Verified"].includes(t.status)
     )
 
     if (otherPendingTests.length > 0) {
@@ -210,7 +215,7 @@ export default function ResultEntryView({ initialOrder, initialTest, onComplete 
       showToast(`✓ Observations for ${selectedTest.name} saved as "${status}". Next pending test: ${otherPendingTests[0].name}.`)
       setSelectedTestId(otherPendingTests[0].id)
     } else {
-      showToast(`✓ All tests completed for ${saved.patientName}!`)
+      showToast(`✓ Results for ${saved.patientName} submitted for pathologist review.`)
       if (onComplete) onComplete()
     }
   }
@@ -645,7 +650,7 @@ export default function ResultEntryView({ initialOrder, initialTest, onComplete 
               <button
                 type="button"
                 disabled={!isOrderPaid}
-                onClick={() => handleSaveResult("Result Entered")}
+                onClick={() => handleSaveResult("In Progress")}
                 className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
                   !isOrderPaid
                     ? "bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200"
@@ -657,7 +662,7 @@ export default function ResultEntryView({ initialOrder, initialTest, onComplete 
               <button
                 type="button"
                 disabled={!isOrderPaid}
-                onClick={() => handleSaveResult("Completed")}
+                onClick={() => handleSaveResult("Result Entered")}
                 className={`px-5 py-2 rounded-xl text-xs font-bold transition shadow-2xs flex items-center gap-1.5 ${
                   !isOrderPaid
                     ? "bg-purple-300 text-white cursor-not-allowed opacity-60"

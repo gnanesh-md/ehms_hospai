@@ -7,6 +7,7 @@ from ai.service import (
     split_prescription,
     split_prescription_file,
     transcribe_audio,
+    transcribe_audio_detailed,
     transcription_status,
 )
 from core.export import generate_pdf, generate_word
@@ -86,13 +87,13 @@ def transcribe_clinical_audio():
     prompt = (request.form.get("prompt") or "").strip() or None
     try:
         # Whisper runs inside this worker: a few at a time, so a queue of recordings cannot take the threads that patient care needs.
-        text = ai_guard.guarded("whisper", transcribe_audio, content, filename=uploaded_file.filename, language=language, prompt=prompt)
+        result = ai_guard.guarded("whisper", transcribe_audio_detailed, content, filename=uploaded_file.filename, language=language, prompt=prompt)
     except ImportError:
         return jsonify({"error": "Speech-to-text is not installed on the hospital server (faster-whisper)."}), 503
     except ai_guard.AiUnavailable as exc:
         return (jsonify({"error": "Speech-to-text is busy or unavailable; type the note or try again in a moment.", "reason": exc.reason}),
                 503, {"Retry-After": "5"})
-    return jsonify({"text": text})
+    return jsonify(result)
 
 
 @ai_exports_bp.get("/api/ai/transcribe/status")

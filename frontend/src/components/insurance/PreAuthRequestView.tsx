@@ -794,7 +794,7 @@ export default function PreAuthRequestView({
         ],
         financialRows: [
           ...tariffRows.filter((r) => (Number(r.amount) || 0) > 0).map((r) => ({
-            label: r.head || "Tariff Item",
+            label: r.description || r.category || "Tariff Item",
             value: `₹${Number(r.amount || 0).toLocaleString("en-IN")}`,
           })),
           { label: "Total Pre-Auth Requested Amount", value: `₹${totalEstimatedCost.toLocaleString("en-IN")}`, highlight: true },
@@ -987,7 +987,6 @@ TOTAL PRE-AUTH ESTIMATE : Rs. ${totalEstimatedCost.toLocaleString()}
                   refreshed.id,
                   doc.id,
                   matched.name,
-                  matched.type || "application/octet-stream",
                   matched.contentBase64,
                 ).catch(() => {})
               }

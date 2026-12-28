@@ -1,3 +1,4 @@
+import { samePatient } from "../lib/patientMatch"
 import React, { useState, useEffect, useRef, useMemo } from "react"
 import { FiSearch, FiX, FiShield, FiClock, FiActivity, FiUser, FiArrowRight, FiCheck } from "react-icons/fi"
 import { apiFetch } from "../lib/api"
@@ -294,9 +295,7 @@ export default function InstantPatientSearchDropdown({
       // First check if patient already has an active ER visit to prevent duplicates
       const activeVisits = ErDatabase.getVisits("active")
       const existing = activeVisits.find(
-        (v) =>
-          (item.patientId && v.patient_id && v.patient_id.trim().toUpperCase() === item.patientId.trim().toUpperCase()) ||
-          (item.name && v.patient_name && v.patient_name.trim().toLowerCase() === item.name.trim().toLowerCase())
+        (v) => samePatient({ ids: [v.patient_id], name: v.patient_name }, { ids: [item.patientId], name: item.name })
       )
       if (existing) {
         onSelectVisit(existing.id, item)
@@ -309,7 +308,7 @@ export default function InstantPatientSearchDropdown({
           patientId: item.patientId,
           patientDetails: {
             name: item.name,
-            age: typeof item.age === "number" ? item.age : 30,
+            age: typeof item.age === "number" ? item.age : undefined,
             gender: item.gender || "Unknown",
             phone: item.phone || "",
           },

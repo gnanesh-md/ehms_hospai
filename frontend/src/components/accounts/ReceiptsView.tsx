@@ -1,3 +1,4 @@
+import { samePatient } from "../../lib/patientMatch"
 import { useState, useMemo } from "react"
 import { accountsApi } from "../../services/accounts/client"
 import { db } from "../../services/db"
@@ -37,11 +38,8 @@ export default function ReceiptsView() {
   // Open bills for currently selected patient
   const patientClaims = useMemo(() => {
     if (!form.patient_id.trim()) return []
-    return BillingDatabase.getClaims().filter(
-      (c) =>
-        (c.patientId && c.patientId.toUpperCase() === form.patient_id.trim().toUpperCase()) ||
-        (c.mrn && c.mrn.toUpperCase() === form.patient_id.trim().toUpperCase()) ||
-        c.patientName.toLowerCase() === form.patient_name.trim().toLowerCase()
+    return BillingDatabase.getClaims().filter((c) =>
+      samePatient({ ids: [c.patientId, c.mrn], name: c.patientName }, { ids: [form.patient_id], name: form.patient_name })
     )
   }, [form.patient_id, form.patient_name])
 

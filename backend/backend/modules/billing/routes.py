@@ -339,6 +339,10 @@ def billing_record_payment(invoice_id):
 @billing_bp.get("/api/billing/invoices/<int:invoice_id>/items")
 @require_permissions("billing.read")
 def billing_get_invoice_items(invoice_id):
+    from utils.database import invoice_exists
+
+    if not invoice_exists(invoice_id, current_hospital_id()):
+        return jsonify({"error": "Invoice not found"}), 404
     return jsonify({"items": rows_to_dicts(get_invoice_items(invoice_id))})
 
 
@@ -349,7 +353,9 @@ def billing_add_invoice_items(invoice_id):
     items = payload.get("items")
     if not isinstance(items, list) or not items:
         return jsonify({"error": "items must be a non-empty array"}), 400
-    rows = add_invoice_items(invoice_id, items, idempotent=bool(payload.get("idempotent")))
+    rows = add_invoice_items(invoice_id, items, idempotent=bool(payload.get("idempotent")), hospital_id=current_hospital_id())
+    if rows is None:
+        return jsonify({"error": "Invoice not found"}), 404
     log_audit_event(
         "create", "invoice_items", str(invoice_id), {"count": len(items)}
     )
@@ -402,7 +408,9 @@ def billing_create_claim():
     )
     if validation_error:
         return validation_error
-    claim_id = create_insurance_claim(payload)
+    claim_id = create_insurance_claim(payload, hospital_id=current_hospital_id())
+    if claim_id is None:
+        return jsonify({"error": "Invoice not found"}), 404
     log_audit_event(
         "create",
         "insurance_claims",

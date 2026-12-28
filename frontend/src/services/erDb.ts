@@ -4,7 +4,7 @@
  */
 
 import { db } from "./db"
-import { BedDatabase } from "./bedDb"
+import { BedDatabase, type BedTransferNotification } from "./bedDb"
 import { getDoctorMaster } from "./doctorMaster"
 import { volatileReadJson, volatileWriteJson } from "../lib/volatileStore"
 import { LLM_API_KEY, LLM_CHAT_URL, llmModel } from "../lib/llm"
@@ -405,6 +405,7 @@ export interface ErVisitRecord {
   status: string
 
   assigned_doctor_name: string | null
+  chief_complaint?: string | null
 
   assigned_specialty: string | null
 
@@ -431,6 +432,8 @@ export interface ErVisitRecord {
   patient_phone?: string | null
 
   patient_emergency_contact?: string | null
+  patient_address?: string | null
+  patient_blood_group?: string | null
 
   patient?: ErPatient | null
 
@@ -904,13 +907,7 @@ export class ErDatabase {
         .trim()
         .toUpperCase()
 
-      if (
-        targetPid &&
-        vPid &&
-        (vPid === targetPid ||
-          vPid.replace(/[-_]/g, "") === targetPid.replace(/[-_]/g, ""))
-      )
-        return true
+      if (targetPid && vPid && (vPid === targetPid || vPid.replace(/[-_]/g, "") === targetPid.replace(/[-_]/g, ""))) return true
 
       const vName = (
         v.patient_name ||
@@ -920,32 +917,15 @@ export class ErDatabase {
       )
         .trim()
         .toLowerCase()
+      const vPhone = (v.patient_phone || v.patient?.phone || "").replace(/\D/g, "")
+      const samePhone = targetPhone.length >= 7 && vPhone === targetPhone
 
-      if (
-        targetName &&
-        vName &&
-        (vName === targetName ||
-          (targetName.length >= 4 && vName.includes(targetName)))
-      )
-        return true
-
-      const vPhone = (v.patient_phone || v.patient?.phone || "").replace(
-        /\D/g,
-        "",
-      )
-
-      if (
-        targetPhone &&
-        vPhone &&
-        targetPhone.length >= 7 &&
-        (vPhone === targetPhone ||
-          (targetPhone.length === 10 &&
-            vPhone.length === 10 &&
-            vPhone === targetPhone))
-      )
-        return true
-
-      return false
+      // Another record number, or none: only the whole name says it is the same person, never part of it, and never a shared
+      // phone on its own. Two different numbers (an emergency number and a hospital number) also need the phone to agree.
+      if (!targetName) return samePhone && !(targetPid && vPid)
+      if (vName !== targetName) return false
+      if (targetPid && vPid) return samePhone
+      return !targetPhone || !vPhone || samePhone
     })
 
     return matched
@@ -1203,7 +1183,7 @@ export class ErDatabase {
           existingVisit.triage_bed_label = visitData.triageBedLabel
         }
         if (visitData.assignedDoctorName) {
-          existingVisit.doctor_name = visitData.assignedDoctorName
+          existingVisit.assigned_doctor_name = visitData.assignedDoctorName
         }
         if (visitData.complaintText && visitData.complaintText.trim()) {
           existingVisit.chief_complaint = visitData.complaintText.trim()
@@ -1967,10 +1947,10 @@ export class ErDatabase {
         notifData.target_destination.toLowerCase().includes("icu") ||
         notifData.target_bed_type === "ICU"
 
-      const newNotif = {
+      const newNotif: BedTransferNotification = {
         id: `NOTIF-TR-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
 
-        patient_id: notifData.patient_id,
+        patient_id: notifData.patient_id || "",
 
         patient_name: notifData.patient_name,
 

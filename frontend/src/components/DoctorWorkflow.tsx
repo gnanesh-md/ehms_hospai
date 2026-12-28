@@ -199,6 +199,8 @@ export interface OrderableTest {
   kind: "Laboratory" | "Radiology"
   group: string
   price: number
+  code?: string
+  aliases?: string[]
 }
 
 // The imaging catalogue lives in the Radiology screen; it is loaded on demand (not bundled into this screen).
@@ -227,11 +229,11 @@ export function getOrderableTests(): OrderableTest[] {
     seen.add(k)
     out.push(t)
   }
-  for (const t of ALL_LAB_TESTS) if (!PriceMaster.isHidden(`lab:${t.code}`)) push({ name: t.name, kind: "Laboratory", group: t.category, price: DiagnosticTariffDatabase.getPriceByCode(t.code) })
+  for (const t of ALL_LAB_TESTS) if (!PriceMaster.isHidden(`lab:${t.code}`)) push({ name: t.name, kind: "Laboratory", group: t.category, price: DiagnosticTariffDatabase.getPriceByCode(t.code), code: t.code })
   loadImaging()
-  for (const t of imagingCache || []) if (!PriceMaster.isHidden(`rad:${t.code}`)) push({ name: t.study, kind: "Radiology", group: t.category, price: DiagnosticTariffDatabase.getPriceByCode(t.code) })
+  for (const t of imagingCache || []) if (!PriceMaster.isHidden(`rad:${t.code}`)) push({ name: t.study, kind: "Radiology", group: t.category, price: DiagnosticTariffDatabase.getPriceByCode(t.code), code: t.code })
   for (const t of DiagnosticTariffDatabase.getAllTariffs())
-    if (t.hospitalAvailability !== "Unavailable" && !PriceMaster.isHidden(`lab:${t.code}`) && !PriceMaster.isHidden(`rad:${t.code}`)) push({ name: t.name, kind: t.category === "Laboratory" ? "Laboratory" : "Radiology", group: t.subCategory || t.department, price: t.price })
+    if (t.hospitalAvailability !== "Unavailable" && !PriceMaster.isHidden(`lab:${t.code}`) && !PriceMaster.isHidden(`rad:${t.code}`)) push({ name: t.name, kind: t.category === "Laboratory" ? "Laboratory" : "Radiology", group: t.subCategory || t.department, price: t.price, code: t.code, aliases: t.aliases })
   return out.sort((a, b) => a.name.localeCompare(b.name))
 }
 
@@ -1081,14 +1083,16 @@ export default function DoctorWorkflow({
               ) : (
                 doctorQueue.map((enc, idx) => {
                   const isSelected = activeEncounter?.id === enc.id
+                  // Synced visits can carry statuses outside this screen's own list.
+                  const visitStatus: string = enc.status
                   const isCompleted =
                     enc.status === "Consultation Completed" ||
                     enc.status === "OP Completed" ||
                     enc.status === "Awaiting Billing" ||
                     enc.status === "Billing Completed" ||
                     enc.status === "Post-Consultation" ||
-                    enc.status === "Prescription Sent" ||
-                    enc.status === "Discharged"
+                    visitStatus === "Prescription Sent" ||
+                    visitStatus === "Discharged"
                   return (
                     <div
                       key={enc.id}

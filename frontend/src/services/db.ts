@@ -66,6 +66,8 @@ export interface DBOPEncounter {
   age: number
 
   sex: "Male" | "Female" | "Other"
+  /** Some synced records carry the server's "gender" instead of "sex". */
+  gender?: string
 
   phone: string
 
@@ -140,6 +142,7 @@ export interface DBOPEncounter {
     spo2: string
     weight: string
     notes: string
+    respRate?: string
   }
 
   billing: {
@@ -463,6 +466,7 @@ class HospitalDatabase {
 
     try {
       this.channel = new BroadcastChannel(CROSS_TAB_CHANNEL)
+      ;(this.channel as { unref?: () => void }).unref?.() // under Node (tests) an open channel must not keep the process running
 
       this.channel.onmessage = () => this.listeners.forEach((fn) => fn())
     } catch {
@@ -839,7 +843,7 @@ class HospitalDatabase {
     dept?: string
 
     chiefComplaint?: string
-  }, serverVisit: {
+  }, serverVisit?: {
     patient_id?: string
     encounter_id?: string | number
     appointment_id?: string | number
@@ -1158,7 +1162,7 @@ class HospitalDatabase {
   public createRevisitEncounter(
     umr: string,
     data: { dept?: string ;chiefComplaint?: string } | undefined,
-    serverVisit: { encounter_id?: string | number ;appointment_id?: string | number ;op_number?: string | number },
+    serverVisit?: { encounter_id?: string | number ;appointment_id?: string | number ;op_number?: string | number },
   ): DBOPEncounter {
     const patient = this.getPatientByUmr(umr)
 
@@ -1781,32 +1785,6 @@ class HospitalDatabase {
     )
     this.rememberDeleted(
       allEncounters.filter((e) => e.umr.toUpperCase() === umr.toUpperCase()).map((e) => e.id),
-    )
-
-    safeDbSetItem(STORAGE_KEYS.PATIENTS, JSON.stringify(patients))
-
-    safeDbSetItem(STORAGE_KEYS.ENCOUNTERS, JSON.stringify(encounters))
-
-    this.notify()
-  }
-
-  /**
-   * Delete patient and all their encounters by Name
-   */
-
-  public deletePatientByName(name: string): void {
-    const cleanName = name.trim().toLowerCase()
-
-    const patients = this.getPatients().filter(
-      (p) => !p.name.toLowerCase().includes(cleanName),
-    )
-
-    const allEncounters = this.getEncounters()
-    const encounters = allEncounters.filter(
-      (e) => !e.patientName.toLowerCase().includes(cleanName),
-    )
-    this.rememberDeleted(
-      allEncounters.filter((e) => e.patientName.toLowerCase().includes(cleanName)).map((e) => e.id),
     )
 
     safeDbSetItem(STORAGE_KEYS.PATIENTS, JSON.stringify(patients))

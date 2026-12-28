@@ -321,7 +321,7 @@ export class AuditDatabase {
 
   static getLogs(): AuditLog[] {
     const rawLogs = this.getRawLogs()
-    const currentUsername = ""
+    const currentUsername: string = ""
 
     const now = new Date()
     const currentDetected = detectDevice()

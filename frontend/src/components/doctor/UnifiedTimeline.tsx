@@ -70,7 +70,7 @@ export default function UnifiedTimeline({
                 {r.severity === "critical" && <span className="text-[10.5px] font-bold text-[#B91C1C]">⚠ critical</span>}
               </div>
               {r.detail && <div className="text-[#475569]">{r.detail}</div>}
-              <div className="text-[11px] text-[#94A3B8]">
+              <div className="text-[11px] text-[#64748B]">
                 {r.actor ? `${r.actor} · ` : ""}
                 {Number.isNaN(Date.parse(r.at)) ? r.at : new Date(r.at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
                 {r.version ? ` · rule set ${r.version}` : ""}

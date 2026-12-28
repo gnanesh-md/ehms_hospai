@@ -44,7 +44,7 @@ def require_device_token(view):
         if not device:
             return jsonify({"error": "Invalid or disabled device token"}), 401
         g.device = device
-        set_current_tenant(device["hospital_id"])
+        set_current_tenant(device["hospital_id"])      # everything the device sends is stored in its own hospital
         return view(*args, **kwargs)
 
     return wrapper

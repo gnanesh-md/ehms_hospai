@@ -1,3 +1,5 @@
+import { latestOnly } from "../lib/latestOnly"
+import { onlyPatientNamed } from "../lib/patientMatch"
 import { useEffect, useMemo, useState } from "react";
 import { getDoctorConsultationFee } from "../services/doctorMaster"
 import { DiagnosticTariffDatabase } from "../services/diagnosticTariffDb"
@@ -115,7 +117,7 @@ function PatientDirectory({
         const patients = (data.patients || []).map((p) => {
           let doc = p.appointment_doctor;
           if (!doc) {
-            const enc = dbEncounters.find((e) => e.umr === p.patient_id || e.id === p.patient_id || e.patientName?.toLowerCase() === p.name.toLowerCase());
+            const enc = dbEncounters.find((e) => e.umr === p.patient_id || e.id === p.patient_id);
             if (enc?.assignedDoctor) doc = enc.assignedDoctor;
           }
           return {
@@ -259,7 +261,7 @@ function PatientDirectory({
 type ClinicalNoteRow = { id: number; chief_complaint?: string | null; notes?: string | null; follow_up?: string | null; created_at: string };
 type ObservationNoteRow = { id: number; doctor_name?: string | null; note: string; treatment_plan?: string | null; created_at: string; role?: string | null };
 type PatientVitalRow = { id: number; bp?: string | null; pulse?: string | null; temperature?: string | null; created_at: string };
-type DiagnosisRow = { id: number; diagnosis_name: string; created_at: string };
+type DiagnosisRow = { id: number; diagnosis_name: string; created_at: string; code?: string };
 type AdmissionRow = { id: number; admission_date: string; discharge_date?: string | null; notes?: string | null };
 type MedicationScheduleRow = { id: number; medicine_name: string; dosage?: string | null; schedule_time: string; administered?: number | boolean; notes?: string | null };
 type LabRow = { id: number; test_name: string; amount?: number; status?: string; doctor_name?: string | null; created_at: string };
@@ -563,11 +565,23 @@ export default function PatientChart({
     const dbEncounters = db.getEncounters();
     
     // Sort encounters descending by timestamp/date so the active/latest consultation is selected
+    // By number. `patientId` may be a name passed in from another screen: it counts only if one patient has exactly that name.
+    const surgCases = SurgeryDatabase.getCases();
+    const named = onlyPatientNamed(
+      patientId,
+      [
+        ...dbEncounters.map((e) => ({ id: e.umr, name: e.patientName })),
+        ...dbPatients.map((p) => ({ id: p.umr, name: p.name })),
+        ...surgCases.map((c) => ({ id: c.patientId || c.mrn, name: c.patientName })),
+      ],
+      (r) => r.name,
+      (r) => r.id,
+    );
+    const wanted = named?.id || patientId;
     const matchingEncs = dbEncounters.filter(e => 
-      e.id === patientId || 
-      e.umr === patientId || 
-      e.opNumber === patientId ||
-      e.patientName?.toLowerCase().includes(patientId.toLowerCase())
+      e.id === wanted || 
+      e.umr === wanted || 
+      e.opNumber === wanted
     ).sort((a, b) => {
       const timeB = new Date(b.createdAt || b.date || 0).getTime();
       const timeA = new Date(a.createdAt || a.date || 0).getTime();
@@ -575,20 +589,9 @@ export default function PatientChart({
     });
     const targetEnc = matchingEncs[0];
     
-    const targetPatient = dbPatients.find(p => 
-      p.umr === patientId || 
-      p.name?.toLowerCase().includes(patientId.toLowerCase())
-    );
+    const targetPatient = dbPatients.find(p => p.umr === wanted);
 
-    const surgCases = SurgeryDatabase.getCases();
-    const targetSurg = surgCases.find(
-      (c) =>
-        c.id === patientId ||
-        c.patientId === patientId ||
-        c.mrn === patientId ||
-        (c.patientName && c.patientName.toLowerCase() === patientId.toLowerCase()) ||
-        (c.patientName && c.patientName.toLowerCase().includes(patientId.toLowerCase()))
-    );
+    const targetSurg = surgCases.find((c) => c.id === wanted || c.patientId === wanted || c.mrn === wanted);
 
     if (!targetEnc && !targetPatient && !targetSurg) return null;
 
@@ -621,18 +624,7 @@ export default function PatientChart({
           {
             id: 1,
             admission_date: targetSurg.createdAt || new Date().toISOString(),
-            department: targetSurg.specialty || "Surgery",
-            primary_diagnosis:
-              targetSurg.procedureName ||
-              targetSurg.operationRecord?.preOpDiagnosis ||
-              "Surgical Intervention",
-            admitting_doctor: `Dr. ${targetSurg.surgeon}`,
-            status: targetSurg.status,
-            bed:
-              targetSurg.orRoom ||
-              targetSurg.wardTransfer?.bedNo ||
-              targetSurg.icuTransfer?.bedNo ||
-              "OR 1",
+            notes: `${targetSurg.procedureName || "Surgical Intervention"} · Dr. ${targetSurg.surgeon}`,
           },
         ],
         notes: [
@@ -674,31 +666,31 @@ export default function PatientChart({
           ? [
               {
                 id: 1,
-                recorded_at: targetSurg.currentTelemetry.timestamp || new Date().toISOString(),
-                bp_systolic: targetSurg.currentTelemetry.bpSys,
-                bp_diastolic: targetSurg.currentTelemetry.bpDia,
-                pulse: targetSurg.currentTelemetry.hr,
-                spo2: targetSurg.currentTelemetry.spo2,
-                temperature: targetSurg.currentTelemetry.temp,
-                respiratory_rate: targetSurg.currentTelemetry.respRate,
+                created_at: targetSurg.currentTelemetry.timestamp || new Date().toISOString(),
+                bp: `${targetSurg.currentTelemetry.bpSys}/${targetSurg.currentTelemetry.bpDia}`,
+                pulse: String(targetSurg.currentTelemetry.hr),
+                temperature: String(targetSurg.currentTelemetry.temp),
               },
             ]
           : [],
         prescriptions: [],
-        lab_orders: [],
-        radiology_orders: [],
+        medication_schedules: [],
+        labs: [],
+        icu_ventilator_settings: [],
+        icu_infusions: [],
+        icu_io_records: [],
+        icu_rass_scores: [],
+        icu_lab_results: [],
+        icu_consults: [],
         diagnoses: [
           {
             id: 1,
             code: targetSurg.icd10Code || "Z98.890",
-            description: targetSurg.procedureName || "Postprocedural surgical state",
-            type: "Primary",
-            status: "Active",
-            diagnosed_at: targetSurg.createdAt || new Date().toISOString(),
+            diagnosis_name: targetSurg.procedureName || "Postprocedural surgical state",
+            created_at: targetSurg.createdAt || new Date().toISOString(),
           },
         ],
         observation_notes: [],
-        discharge_summaries: [],
         documents: [],
         invoices: [],
         invoice_payments: [],
@@ -881,7 +873,11 @@ export default function PatientChart({
     return { row, emr };
   };
 
+  const [beginPatientLoad] = useState(latestOnly);
   const loadPatient = async (row: PatientRow) => {
+    const stillWanted = beginPatientLoad();
+    setEmr(null);
+    setErDetail(null);
     setLoading(true);
     setTab("Summary");
     try {
@@ -891,6 +887,7 @@ export default function PatientChart({
           ? apiFetch<ErVisitDetail>(`/api/er/visits/${row.active_er_visit_id}`).catch(() => null)
           : Promise.resolve(null),
       ]);
+      if (!stillWanted()) return;
 
       const hasValidBackendEmr = Boolean(
         emrData &&
@@ -924,6 +921,7 @@ export default function PatientChart({
         }
       }
     } catch (error: any) {
+      if (!stillWanted()) return;
       const fallback = buildLocalEmr(row.patient_id);
       if (fallback) {
         setEmr(fallback.emr);
@@ -932,14 +930,14 @@ export default function PatientChart({
         setEmr(null);
       }
     } finally {
-      setLoading(false);
+      if (stillWanted()) setLoading(false);
     }
   };
 
   const [selectedJourneyEncounter, setSelectedJourneyEncounter] = useState<DBOPEncounter | null>(null);
 
   const handleOpenOpJourney = (row: PatientRow) => {
-    const encs = db.getEncounters().filter((e) => e.umr === row.patient_id || e.patientName?.toLowerCase() === row.name?.toLowerCase()).sort((a, b) => {
+    const encs = db.getEncounters().filter((e) => e.umr === row.patient_id).sort((a, b) => {
       const timeB = new Date(b.createdAt || b.date || 0).getTime();
       const timeA = new Date(a.createdAt || a.date || 0).getTime();
       return timeB - timeA;
@@ -948,11 +946,11 @@ export default function PatientChart({
       id: `enc-${row.patient_id}`,
       umr: row.patient_id,
       patientName: rowDisplayName(row),
-      age: row.age || 30,
-      sex: (row.gender as any) || "Male",
+      age: row.age || 0,
+      sex: (row.gender as any) || "",
       phone: row.phone || "—",
       address: "Outpatient Department",
-      bloodGroup: "O+",
+      bloodGroup: "",
       opNumber: `OP-${row.patient_id}`,
       dept: row.appointment_dept || "General OP",
       isNew: true,
@@ -989,14 +987,10 @@ export default function PatientChart({
           `/api/patients?q=${encodeURIComponent(initialPatientId)}`,
         ).catch(() => null);
 
-        const row = (data?.patients || []).find(
-          (p) =>
-            p.patient_id === initialPatientId ||
-            p.name === initialPatientId ||
-            p.patient_id?.toLowerCase() === initialPatientId.toLowerCase() ||
-            p.name?.toLowerCase() === initialPatientId.toLowerCase() ||
-            (p as any).mrn === initialPatientId
-        );
+        const found = data?.patients || [];
+        const row =
+          found.find((p) => p.patient_id?.toLowerCase() === initialPatientId.toLowerCase() || (p as any).mrn === initialPatientId) ||
+          onlyPatientNamed(initialPatientId, found, (p) => p.name, (p) => p.patient_id);
         if (row) {
           setSelectedRow(row);
           void loadPatient(row);

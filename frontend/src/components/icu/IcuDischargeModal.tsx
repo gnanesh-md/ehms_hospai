@@ -294,7 +294,7 @@ export function IcuDischargeModal({
       const gate = await requestIcuStepDown(patient.mrn, {
         target_ward: destinationWard || "General Ward",
         checklist: {
-          hemodynamics_stable: dischargeCondition !== "Critical",
+          hemodynamics_stable: dischargeCondition !== "Critical / Transfer",
           airway_secure: ventStatus !== "Invasive Mechanical Ventilation",
         },
       })

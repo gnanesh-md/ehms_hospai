@@ -156,7 +156,7 @@ def build(cur, kb: KnowledgeBase, payload: dict, hospital_id) -> PatientContext:
         add_med(name, "current medication (reported)")
     if patient_id and ctx.patient_found:
         for medicines_json, created in _safe(cur, """SELECT medicines_json, created_at FROM pharmacy_prescriptions
-                WHERE patient_id = %s AND hospital_id = %s AND created_at > NOW() - (%s || ' days')::interval
+                WHERE patient_id = %s AND hospital_id = %s AND status <> 'draft' AND created_at > NOW() - (%s || ' days')::interval
                 ORDER BY created_at DESC LIMIT 20""", (str(patient_id), hospital_id, str(ACTIVE_MED_DAYS))):
             try:
                 meds = json.loads(medicines_json or "[]")

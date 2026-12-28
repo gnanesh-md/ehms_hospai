@@ -1,5 +1,5 @@
 from flask import Blueprint, jsonify, request
-from shared.session_auth import require_permissions
+from shared.session_auth import require_any_permission, require_permissions
 from shared.hospital import current_hospital_id
 from shared.responses import rows_to_dicts
 from utils.database import get_connection, list_appointments, assign_op_doctor
@@ -8,7 +8,9 @@ queue_bp = Blueprint("queue", __name__)
 
 
 @queue_bp.route("/api/queue", methods=["GET"])
-@require_permissions("op.read")
+# Reading the queue also follows from writing clinical records: doctors added through Doctor Master have no "op" module, and without
+# this their own queue was refused.
+@require_any_permission("op.read", "patients.clinical.write")
 def get_queue():
     appointments = list_appointments(
         appointment_date=request.args.get("date"),

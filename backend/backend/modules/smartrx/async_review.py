@@ -133,10 +133,10 @@ def purge_expired_sessions(
 
 
 def reap_stuck_pending(conn, *, minutes: int = 10, hospital_id: int | None = None) -> dict[str, Any]:
-    """Reviews still 'pending' after `minutes` lost their worker. Mark them 'error' (the doctor can ask again); the engine's findings were
+    """Reviews still 'pending' after `minutes` lost their worker. Mark them 'expired' (the doctor can ask again); the engine's findings were
     already shown. Returns how many were changed."""
     cur = conn.cursor()
-    sql = "UPDATE smartrx.ai_review_session SET ai_status = 'error' WHERE ai_status = 'pending' AND created_at < NOW() - (%s || ' minutes')::interval"
+    sql = "UPDATE smartrx.ai_review_session SET ai_status = 'expired' WHERE ai_status = 'pending' AND created_at < NOW() - (%s || ' minutes')::interval"
     params: list[Any] = [str(int(minutes))]
     if hospital_id is not None:
         sql += " AND hospital_id = %s"

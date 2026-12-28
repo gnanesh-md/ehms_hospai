@@ -1,3 +1,4 @@
+import { PAYER_NOT_RECORDED } from "../lib/payer"
 import React, { useState, useEffect, useRef } from "react"
 import DictationTextarea from "./voice/DictationTextarea"
 import { useLiveDoctorAvailability } from "../services/doctorLiveAvailability"
@@ -36,6 +37,9 @@ export interface OPPatient {
   sex: "Male" | "Female" | "Other"
   phone: string
   address: string
+  email?: string
+  dept?: string
+  registrationTime?: string
   isNew: boolean
   previousVisits?: {
     opNumber: string
@@ -81,6 +85,7 @@ export interface OPPatient {
     total: number
     status: "Paid" | "Pending"
     mode: string
+    collectedBy?: string
   }
   furtherAction: "None" | "Laboratory" | "Pharmacy" | "Radiology" | "Admission" | "Referral"
   status: "Registered" | "Symptoms Captured" | "AI Recommended" | "Awaiting Doctor" | "Doctor Assigned" | "In Queue" | "Under Consultation" | "Consultation Completed" | "Post-Consultation" | "Awaiting Billing" | "Billing Completed" | "Awaiting Investigation" | "OP Completed"
@@ -292,8 +297,9 @@ export default function OPWorkflow({
       })
       setSmsSentNotice(`✓ OP Journey sent via WhatsApp to ${phone}`)
     } catch {
-      window.open(whatsAppHandoffUrl(phone, message), "_blank")
-      setSmsSentNotice(`WhatsApp opened for ${phone}`)
+      const url = whatsAppHandoffUrl(phone, message)
+      if (url) window.open(url, "_blank")
+      setSmsSentNotice(url ? `WhatsApp opened for ${phone}` : `Not sent: ${phone} is not a usable mobile number`)
     }
   }
 
@@ -326,13 +332,13 @@ export default function OPWorkflow({
         patient: { name: enc.patientName || patient.name, phone: enc.phone || patient.phone, email, id: targetUmr, encounterId: enc.id || patient.id },
         kind: "patient_journey",
         channels: ["email"],
-        subject,
         message: body,
       })
       setSmsSentNotice(`✓ OP Journey report sent via Email to ${email}`)
     } catch {
-      window.open(emailHandoffUrl(email, subject, body), "_blank")
-      setSmsSentNotice(`Email client opened for ${email}`)
+      const url = emailHandoffUrl(email, subject, body)
+      if (url) window.open(url, "_blank")
+      setSmsSentNotice(url ? `Email client opened for ${email}` : `Not sent: ${email} is not a valid email address`)
     }
   }
 
@@ -1294,8 +1300,9 @@ export default function OPWorkflow({
                       });
                       setSmsSentNotice(`✓ OP Card sent via WhatsApp to ${patient.phone}`);
                     } catch {
-                      window.open(whatsAppHandoffUrl(patient.phone, cardMsg), "_blank");
-                      setSmsSentNotice(`WhatsApp opened with OP Card for ${patient.phone}`);
+                      const url = whatsAppHandoffUrl(patient.phone, cardMsg);
+                      if (url) window.open(url, "_blank");
+                      setSmsSentNotice(url ? `WhatsApp opened with OP Card for ${patient.phone}` : `Not sent: ${patient.phone} is not a usable mobile number`);
                     }
                   }}
                   className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 text-[12px] font-semibold rounded shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
@@ -1330,7 +1337,9 @@ export default function OPWorkflow({
                       });
                       setSmsSentNotice(`✓ OP Card sent via Email to ${email}`);
                     } catch {
-                      window.open(emailHandoffUrl(email, `${branding.hospitalName} - OP Card (${patient.umr})`, cardMsg), "_blank");
+                      const url = emailHandoffUrl(email, `${branding.hospitalName} - OP Card (${patient.umr})`, cardMsg);
+                      if (url) window.open(url, "_blank");
+                      else setSmsSentNotice(`Not sent: ${email} is not a valid email address`);
                     }
                   }}
                   className="px-3.5 py-2 bg-sky-50 hover:bg-sky-100 border border-sky-300 text-sky-800 text-[12px] font-semibold rounded shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
@@ -3653,7 +3662,7 @@ export default function OPWorkflow({
             settledAmount: patient.billing?.total || 0,
             paymentStatus: "Paid",
             claimStatus: "Settled",
-            billingCategory: "Self-Pay",
+            billingCategory: PAYER_NOT_RECORDED,
             claimItems: [
               {
                 id: "1",

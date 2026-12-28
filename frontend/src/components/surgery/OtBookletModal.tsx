@@ -65,12 +65,14 @@ export const OtBookletModal: React.FC<OtBookletModalProps> = ({
     labEcho: "",
 
     // Page 3: Anaesthesia Plan
-    planTechnique: activeCase.anaesthesiaPlan?.techniquePlanned || "",
-    npoOrders: activeCase.anaesthesiaPlan?.npoInstructions || "",
-    premedication: activeCase.anaesthesiaPlan?.premedicationOrders || "",
-    bloodProducts: activeCase.anaesthesiaPlan?.bloodProductsArranged || "",
-    specialMonitoring: activeCase.anaesthesiaPlan?.specialMonitoring || "",
-    siteMarked: activeCase.anaesthesiaPlan?.surgicalSiteMarked ?? false,
+    planTechnique: activeCase.anaesthesiaPlan?.typeOfAnaesthesia || "",
+    npoOrders: activeCase.anaesthesiaPlan
+      ? `Solids ${activeCase.anaesthesiaPlan.npoSolidsHours ?? "—"} h, clear fluids ${activeCase.anaesthesiaPlan.npoClearFluidsHours ?? "—"} h`
+      : "",
+    premedication: activeCase.anaesthesiaPlan?.premedication || "",
+    bloodProducts: activeCase.anaesthesiaPlan?.arrangeBloodProducts || "",
+    specialMonitoring: activeCase.anaesthesiaPlan?.specialMonitoringRequired || "",
+    siteMarked: false,
     npoVerifiedText: "",
     preOpVitals: "",
     planChange: "",

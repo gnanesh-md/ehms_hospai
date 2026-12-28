@@ -1,3 +1,4 @@
+import { samePatient } from "../lib/patientMatch"
 import { helplineText } from "../services/hospitalContacts"
 import React, { useState } from "react"
 import { opRegistrationFee, opConsultationFee } from "../services/opFees"
@@ -1160,14 +1161,11 @@ export default function PatientJourneyModal({
               {/* 8. PHARMACY & DISPENSING */}
               {(() => {
                 const prescriptions = PharmacyDatabase.getPrescriptions()
-                const targetName = (liveEncounter.patientName || "").toLowerCase().trim()
                 const matchedRx = prescriptions.find(
                   (p) =>
                     (p.visitId && p.visitId === liveEncounter.id) ||
-                    (p.uhid && p.uhid === liveEncounter.umr) ||
-                    (p.patientId && p.patientId === liveEncounter.umr) ||
                     ((liveEncounter as any).prescriptionId && p.id === (liveEncounter as any).prescriptionId) ||
-                    (targetName && p.patientName && p.patientName.toLowerCase().trim() === targetName)
+                    samePatient({ ids: [p.uhid, p.patientId], name: p.patientName }, { ids: [liveEncounter.umr], name: liveEncounter.patientName })
                 )
 
                 const isDispensed =

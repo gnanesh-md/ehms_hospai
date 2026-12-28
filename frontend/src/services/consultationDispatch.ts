@@ -13,7 +13,7 @@
 
 import { db, DBOPEncounter } from "./db"
 import { AuditDatabase } from "./auditDb"
-import { LabOrderDatabase, priceForTest } from "./labOrdersDb"
+import { LabOrderDatabase, investigationPrice } from "./labOrdersDb"
 import { BillingDatabase } from "./billingDb"
 import { OpReportsService } from "./opReportsDb"
 import {
@@ -378,7 +378,7 @@ export function dispatchConsultation(
         radiologyTests.forEach((t, idx) => {
           const modality = getModalityForTest(t.name)
           const room = getRoomForModality(modality)
-          const price = priceForTest(t.name)
+          const price = investigationPrice(t)
           radTotal += price
           const studyId = `RAD-${Date.now().toString().slice(-6)}-${idx + 1}`
           const study = BillingDatabase.createRadiologyStudy({
@@ -403,7 +403,7 @@ export function dispatchConsultation(
             price,
             paymentStatus: "Payment Pending",
             paymentStatusDisplay: "PENDING",
-            ...({ isPaid: false } as object),
+            ...({ isPaid: false, unpriced: t.unpriced } as object),
             indication: record.summary || record.diagnosis || "Doctor Consultation Order",
             technique: `Diagnostic ${modality} imaging scan`,
           })
@@ -466,14 +466,14 @@ export function dispatchConsultation(
           ...pureLabTests.map((t) => ({
             test_name: t.name,
             order_type: "lab",
-            amount: priceForTest(t.name),
+            amount: investigationPrice(t),
             priority: t.urgency === "STAT" ? "stat" : "routine",
           })),
           ...radiologyTests.map((t) => ({
             test_name: t.name,
             order_type: "radiology",
             modality: getModalityForTest(t.name),
-            amount: priceForTest(t.name),
+            amount: investigationPrice(t),
             priority: t.urgency === "STAT" ? "stat" : "routine",
           })),
         ]

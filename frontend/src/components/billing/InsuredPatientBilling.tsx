@@ -639,7 +639,7 @@ export function PatientWorkspace({ r, notify, onOpenBill, onOpenInsurance }: { r
           <Fact label="Now" value={r.er ? "In ER" : r.bed ? (r.icu ? "ICU" : "Ward") : r.op ? "OP visit" : "—"} sub={r.bed ? bedLabel(r.bed) : r.op?.dept} />
           <Fact label="Admitted" value={r.bed?.admission_date ? fmtDate(r.bed.admission_date) : "—"} sub={r.bed ? `Day ${dayCount(r.bed.admission_date)}` : undefined} />
           <Fact label="Doctor" value={c?.attendingDoctor || r.op?.assignedDoctor || "—"} />
-          <Fact label="Insurer" value={pol?.insurerName || "Self-pay"} sub={pol?.tpaName} />
+          <Fact label="Insurer" value={pol?.insurerName || "No policy on file"} sub={pol?.tpaName} />
           <Fact label="Approved" value={a?.amount ? inr(a.amount) : "—"} sub={a?.label} />
           <Fact label="OP visits" value={String(r.visits)} sub={r.registered ? `since ${fmtDate(r.registered)}` : undefined} />
         </div>

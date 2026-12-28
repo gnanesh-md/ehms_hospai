@@ -635,7 +635,7 @@ export default function SmartRxPanel({
 
         {result && (result.coverage?.drugs_without_rules || []).length > 0 && (
           <div className="rounded-lg border border-[#FCD34D] bg-[#FFFBEB] px-3 py-2 text-[11.5px] text-[#92400E]" data-testid="smartrx-no-rule-banner">
-            <b>No safety rule on file for: </b>
+            <b>No approved safety rule for: </b>
             {result.coverage!.drugs_without_rules!.join(", ")}. "No alert" for these means nothing was checked. Verify dose, interactions and kidney / liver / pregnancy status yourself.
           </div>
         )}

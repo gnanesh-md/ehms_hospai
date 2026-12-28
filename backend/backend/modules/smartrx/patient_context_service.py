@@ -152,7 +152,7 @@ def _load_records(cur, conn, hospital_id, patient_id, allergy_records):
                                                                        WHERE patient_id = %s ORDER BY created_at DESC LIMIT 30""", (str(patient_id),))])
     meds = []
     for rid, medicines_json, created in _rows(cur, conn, """SELECT id, medicines_json, created_at FROM pharmacy_prescriptions
-                                                           WHERE patient_id = %s AND hospital_id = %s ORDER BY created_at DESC LIMIT 10""", (str(patient_id), hospital_id)):
+                                                           WHERE patient_id = %s AND hospital_id = %s AND status <> 'draft' ORDER BY created_at DESC LIMIT 10""", (str(patient_id), hospital_id)):
         try:
             listed = json.loads(medicines_json or "[]")
         except (TypeError, ValueError):

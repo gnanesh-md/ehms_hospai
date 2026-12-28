@@ -44,6 +44,7 @@ const PRESET_CHIPS: Record<keyof DBOPEncounter["vitals"], string[]> = {
   spo2: ["99", "98", "96", "94"],
   weight: ["55", "65", "70", "80"],
   notes: [],
+  respRate: [],
 }
 
 type Field = {

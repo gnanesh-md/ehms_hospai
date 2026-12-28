@@ -141,7 +141,7 @@ export default function RadiologyReportingView({
   const [reportForm, setReportForm] = useState({
     indication: "",
     technique: "",
-    comparison: "No prior imaging studies available for comparison.",
+    comparison: "",
     findingsText: "",
     impressionText: "",
     sectionValues: {} as Record<string, string>,
@@ -230,7 +230,7 @@ export default function RadiologyReportingView({
     const clearedForm = {
       indication: activeStudy.indication || "",
       technique: activeStudy.technique || "",
-      comparison: "No prior imaging studies available for comparison.",
+      comparison: "",
       findingsText: "",
       impressionText: "",
       sectionValues: {},
@@ -779,7 +779,7 @@ const templateContentCache = new Map<string, any>()
       setReportForm({
         indication: "",
         technique: "",
-        comparison: "No prior imaging studies available for comparison.",
+        comparison: "",
         findingsText: "",
         impressionText: "",
         sectionValues: {},
@@ -882,7 +882,7 @@ const templateContentCache = new Map<string, any>()
         comparison:
           activeStudy.comparison ||
           draftResult.draftData.comparison ||
-          "No prior imaging studies available for comparison.",
+          "",
         findingsText: finalFindings,
         impressionText: finalImpression,
         sectionValues: initialSectionValues,
@@ -1182,10 +1182,12 @@ const templateContentCache = new Map<string, any>()
       return
     }
 
-    const finalImpression =
-      impressionArr.length > 0
-        ? impressionArr
-        : ["Diagnostic imaging examination completed per clinical protocol. Findings as documented above."]
+    // a signed report says only what the reporter wrote: an impression is never filled in for them
+    if (impressionArr.length === 0) {
+      showToast("Validation Error: Please enter the impression before finalizing the report.", "error")
+      return
+    }
+    const finalImpression = impressionArr
 
     setIsFinalizing(true)
     try {
@@ -2393,7 +2395,7 @@ const templateContentCache = new Map<string, any>()
                   )}
 
                   {/* Warning when no template exists */}
-                  {!currentTemplate ? (
+                  {!currentTemplate && (
                     <div className="p-3 bg-amber-50 border border-amber-300 rounded-lg space-y-2">
                       <div className="flex items-start gap-2">
                         <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -2430,7 +2432,9 @@ const templateContentCache = new Map<string, any>()
                         </button>
                       </div>
                     </div>
-                  ) : effectiveSections.length > 0 ? (
+                  )}
+                  {/* without a template the report is still written, in the plain findings and impression fields */}
+                  {effectiveSections.length > 0 ? (
                     // Structured Sections & Fields from Active Template
                     <div className="space-y-2.5">
                       {effectiveSections.map((section, sIdx) => {

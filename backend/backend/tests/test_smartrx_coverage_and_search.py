@@ -74,7 +74,7 @@ def test_drug_with_some_rules_says_which_areas_were_not_checked(db):
     assert "renal" in item["rule_coverage"]["checked"]
     verdict = item["assessment"]
     if verdict["verdict"] == "okay":
-        assert "No rule on file for" in verdict["message"] or "Okay" in verdict["label"]
+        assert "Approved rule unavailable for" in verdict["message"] or "Okay" in verdict["label"]
         if item["rule_coverage"]["no_rule_for"]:
             assert verdict["label"].startswith("No alerts")
 

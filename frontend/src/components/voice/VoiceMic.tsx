@@ -189,7 +189,10 @@ export function VoiceMic({
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       })
-      const recorder = new MediaRecorder(stream)
+      const mimeType = typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : undefined
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
       mediaRef.current = recorder
       chunksRef.current = []
       recorder.ondataavailable = (e) => e.data.size > 0 && chunksRef.current.push(e.data)

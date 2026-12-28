@@ -25,8 +25,8 @@ def app():
     from core.auth import seed_initial_access_roles
     from utils.database import init_database, owner_scope
 
-    init_database()
-    with owner_scope():
+    with owner_scope():          # schema and role templates are the owner's job, as at real start-up
+        init_database()
         seed_initial_access_roles()
     app_module.app.config["TESTING"] = True
     return app_module.app
@@ -209,3 +209,13 @@ def test_identity_corrections_and_note_history_can_be_used(admin, two_patients):
                      json={"original_patient_id": a, "corrected_patient_id": b, "reason": "synthetic correction"})
     assert res.status_code == 201, res.get_json()
     assert admin.get(f"/api/smartrx/encounters/{enc}/note-audit").status_code == 200
+
+
+def test_the_patient_360_profile_opens_and_lists_only_that_patients_investigations(admin, two_patients):
+    """It asked for a column and a table the schema does not have, so it failed for every patient."""
+    a, b, _ = two_patients
+    for patient, test_name in ((a, "Complete Blood Count (CBC)"), (b, "Lipid Profile")):
+        _sql("INSERT INTO diagnostics (patient_id, test_name, order_type, amount, hospital_id) VALUES (?, ?, 'lab', 350, 1) RETURNING id", (patient, test_name))
+    res = admin.get(f"/api/patient360/patients/{a}")
+    assert res.status_code == 200, res.get_data(as_text=True)[:300]
+    assert [(i["test_name"], i["order_type"]) for i in res.get_json()["investigations"]] == [("Complete Blood Count (CBC)", "lab")]

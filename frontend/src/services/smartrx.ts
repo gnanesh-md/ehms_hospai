@@ -472,6 +472,17 @@ export interface DeterministicFindings {
   alerts: { id: string; severity: string; title: string; message?: string; drug_name?: string; recommendation?: string; source?: string; is_blocking?: boolean }[]
 }
 
+export interface InvestigationAssessment {
+  test: string
+  assessment: "supported" | "requires_review" | "insufficient_evidence" | "not_assessed"
+  reason: string
+  evidence: string[]
+  basis: string[]
+  claim_check?: "verified" | "not_run"
+  quote?: string
+  on_file: { value: string; date: string | null; source?: string }[]
+}
+
 export interface CaseReview {
   status: "ok" | "unavailable" | "pending"
   reason?: string
@@ -496,7 +507,11 @@ export interface CaseReview {
   unverified_observations: { medicine: string | null; title: string; detail: string; reason: string }[]
   gaps: string[]
   investigations: { test: string; reason: string }[]
-  alternatives: { instead_of: string; option: string; reason: string; evidence: string[] }[]
+  /** One row per investigation ordered. `on_file` comes from the patient's records, not from the model. */
+  investigation_reviews?: InvestigationAssessment[]
+  alternatives: { instead_of: string; option: string; reason: string; evidence: string[]; safety_checked?: boolean }[]
+  /** Swaps the model proposed that the safety engine refused. */
+  alternatives_withdrawn?: { option: string; reason: string }[]
   symptom_matches: { symptom: string; note: string; evidence: string[] }[]
   questions: ReviewQuestion[]
   /** One verdict per dataset line the model was given: does it bear on THIS patient, and how. */
@@ -580,12 +595,12 @@ const UNAVAILABLE: CaseReview = {
 const isReport = (res: any): res is CaseReview => !!res && (res.status === "ok" || res.status === "unavailable") && Array.isArray(res.concerns) && !!res.deterministic
 
 export interface ReviewStage { key: string; label: string; state: "running" | "done" | "skipped" | "failed"; at?: number; detail?: string | null }
-export interface ReviewPolling { intervalMs?: number; maxPolls?: number; onStages?: (stages: ReviewStage[]) => void }
+export interface ReviewPolling { intervalMs?: number; maxPolls?: number; onStages?: (stages: ReviewStage[]) => void; signal?: AbortSignal }
 
 /** Asks for the review. If the server answers "pending" (asynchronous mode) the engine's findings are already in that answer; the AI part is fetched
  *  from the stored session until it is ready. A review that never finishes comes back as unavailable with the engine's findings kept. */
 export async function requestCaseReview(input: CaseReviewInput, polling: ReviewPolling = {}): Promise<CaseReview> {
-  const { intervalMs = 1200, maxPolls = 60, onStages } = polling
+  const { intervalMs = 1200, maxPolls = 60, onStages, signal } = polling
   try {
     const res = await apiFetch<CaseReview>("/api/smartrx/case-review", {
       method: "POST",
@@ -593,14 +608,26 @@ export async function requestCaseReview(input: CaseReviewInput, polling: ReviewP
       timeoutMs: 60000,
     })
     if (res && res.status === "pending" && res.session_id && res.deterministic) {
-      for (let i = 0; i < maxPolls; i++) {
-        await new Promise((r) => setTimeout(r, intervalMs))
-        let got: { ai_status?: string; report?: CaseReview; stages?: ReviewStage[] } | undefined
+      // the doctor stopped waiting: tell the server, so a queued review is not run and a running one is discarded
+      const cancelled = async (): Promise<CaseReview> => {
         try {
-          got = await apiFetch<{ ai_status?: string; report?: CaseReview; stages?: ReviewStage[] }>(`/api/smartrx/case-review/${encodeURIComponent(res.session_id)}`, { timeoutMs: 8000 })
+          await apiFetch(`/api/smartrx/case-review/${encodeURIComponent(res.session_id!)}/cancel`, { method: "POST", body: "{}", timeoutMs: 8000 })
+        } catch { /* the screen has already moved on */ }
+        return { ...UNAVAILABLE, deterministic: res.deterministic, reason: "cancelled", session_id: res.session_id, conclusion: res.conclusion || "" }
+      }
+      for (let i = 0; i < maxPolls; i++) {
+        if (signal?.aborted) return cancelled()
+        await new Promise((r) => setTimeout(r, intervalMs))
+        if (signal?.aborted) return cancelled()
+        let got: { ai_status?: string; job_state?: string; report?: CaseReview; stages?: ReviewStage[] } | undefined
+        try {
+          got = await apiFetch<{ ai_status?: string; job_state?: string; report?: CaseReview; stages?: ReviewStage[] }>(`/api/smartrx/case-review/${encodeURIComponent(res.session_id)}`, { timeoutMs: 8000 })
         } catch { continue }
         if (got?.stages && onStages) onStages(got.stages)
         if (got && got.ai_status && got.ai_status !== "pending" && isReport(got.report)) return { ...got.report, session_id: res.session_id }
+        // the job ended without writing an answer (failed, cancelled, expired or overtaken): stop waiting
+        const ended = got?.job_state && ["FAILED", "CANCELLED", "EXPIRED", "STALE", "UNAVAILABLE"].includes(got.job_state)
+        if (ended) return { ...UNAVAILABLE, deterministic: res.deterministic, reason: got!.job_state!.toLowerCase(), session_id: res.session_id, conclusion: res.conclusion || "" }
       }
       return { ...UNAVAILABLE, deterministic: res.deterministic, reason: "timeout", session_id: res.session_id, conclusion: res.conclusion || "" }
     }

@@ -9,6 +9,7 @@
  * is managed by the Laboratory portal.
  */
 
+import { PAYER_NOT_RECORDED } from "../lib/payer"
 import { findTestDefinition } from "../components/laboratory/labCatalogueSchema"
 import { isRadiologyTest } from "../utils/testClassifier"
 import { BillingDatabase } from "./billingDb"
@@ -59,10 +60,12 @@ export interface LabParameterResult {
 
 export interface LabOrderTest {
   id: string
+  code?: string
   name: string
   category: string
   urgency: "Routine" | "STAT" | string
   price: number
+  unpriced?: boolean
   status: LabTestStatus
   result?: string
   resultUnit?: string
@@ -141,6 +144,12 @@ export function priceForTest(testName: string): number {
   return def && def.price ? def.price : 0
 }
 
+/** The price of one entry on a sheet: the matched catalogue price, or nothing when the doctor sent it unpriced. */
+export function investigationPrice(test: { name: string; price?: number; unpriced?: boolean }): number {
+  if (test.unpriced) return 0
+  return test.price && test.price > 0 ? test.price : priceForTest(test.name)
+}
+
 // ── Storage plumbing ─────────────────────────────────────────────────────────
 
 const listeners = new Set<() => void>()
@@ -197,7 +206,7 @@ function normalizeOrder(order: LabOrder): LabOrder {
 
   const isUnbilled = !order.billing || order.billing.status !== "Paid"
   const normalizedTests = deduplicatedTests.map((t) => {
-    const currentPrice = t.price && t.price > 0 ? t.price : priceForTest(t.name)
+    const currentPrice = investigationPrice(t)
     const status = isUnbilled && (t.status === "Completed" || t.status === "Verified")
       ? "Pending"
       : t.status === "Ordered"
@@ -258,7 +267,7 @@ function readOrders(): LabOrder[] {
     const stored = JSON.parse(raw) as LabOrder[]
     const parsed = stored
     let mutated = parsed.length !== stored.length
-    const sanitized = parsed.map((order) => {
+    const sanitized: LabOrder[] = parsed.map((order) => {
       let orderMutated = false
       let tests = order.tests
 
@@ -501,7 +510,7 @@ export class LabOrderDatabase {
     department: string
     diagnosis: string
     clinicalNotes?: string
-    tests: { name: string; category?: string; urgency?: string }[]
+    tests: { name: string; category?: string; urgency?: string; price?: number; unpriced?: boolean }[]
   }): LabOrder {
     const orders = readOrders()
     const now = new Date().toISOString()
@@ -545,13 +554,13 @@ export class LabOrderDatabase {
 
     const tests: LabOrderTest[] = deduplicatedInputTests.map((test, index) => {
       const def = findTestDefinition(test.name)
-      const explicitPrice = (test as any).price
       return {
         id: `LT-${index + 1}`,
         name: test.name || (def ? def.name : "Laboratory Investigation"),
         category: def ? def.category : (test.category || "PATHOLOGY"),
         urgency: (test.urgency as LabOrderTest["urgency"]) || "Routine",
-        price: explicitPrice && explicitPrice > 0 ? explicitPrice : priceForTest(test.name),
+        price: investigationPrice(test),
+        unpriced: test.unpriced,
         status: "Pending",
       }
     })
@@ -837,7 +846,7 @@ export class LabOrderDatabase {
           gender: result.sex === "Female" ? "Female" : result.sex === "Other" ? "Other" : "Male",
           phone: result.phone || "",
           department: "Laboratory",
-          insuranceProvider: "Self-Pay",
+          insuranceProvider: PAYER_NOT_RECORDED,
           policyNumber: "N/A",
           status: "Draft",
           attendingDoctor: result.doctorName,
@@ -1242,8 +1251,8 @@ export class LabOrderDatabase {
           (t.results && Object.keys(t.results).length > 0 && Object.values(t.results).some((r) => String(r?.value ?? "").trim() !== "")) ||
           Boolean(t.tableData && t.tableData.length > 0)
 
-        // If this specific test has NO results entered yet, do NOT mark it completed! Keep its status
-        if (!hasResult) {
+        // No results yet, or a draft the bench has not submitted: it cannot be signed off
+        if (!hasResult || t.status === "In Progress") {
           return t
         }
 

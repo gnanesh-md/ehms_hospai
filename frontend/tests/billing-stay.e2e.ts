@@ -1,7 +1,7 @@
 import "./shim"
 import { BillingDatabase } from "../src/services/billingDb"
 import { BedDatabase } from "../src/services/bedDb"
-import { syncServerBilling } from "../src/services/billingSync"
+import { serverLineCategory, syncServerBilling } from "../src/services/billingSync"
 
 const now = new Date().toISOString()
 const bed = { id: 77, ward: "4th floor", room_no: "401", bed_no: "1", bed_type: "General", status: "Occupied", daily_rate: 100, patient_id: "ER-PAT-100015",
@@ -34,5 +34,8 @@ check("before the server data arrives: Due is the bed's 100", due().balanceDue =
   check("Due is the same before and after the sync + the earlier bed's 8000 (itemised)", d.balanceDue === 8100 && (d.lines || []).some((l) => l.total === 8000), String(d.balanceDue))
   await syncServerBilling()
   check("a second sync does not change the amount", due().balanceDue === 8100, String(due().balanceDue))
+  // the server calls an imaging line "Radiology"; read as a consultation, the investigation desk would not collect it
+  for (const [raw, category] of [["Radiology", "Radiology / Imaging"], ["Laboratory", "Laboratory"], ["Pharmacy", "Consumables"], ["", "Consultation"]] as const)
+    check(`a server "${raw}" line on an OP invoice is ${category}`, serverLineCategory(raw, "Outpatient") === category, serverLineCategory(raw, "Outpatient"))
   console.log(results.join(String.fromCharCode(10)))
 })()

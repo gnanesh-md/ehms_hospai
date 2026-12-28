@@ -1,3 +1,4 @@
+import { samePatient } from "../../../lib/patientMatch"
 import { usePharmacyData } from "../data/usePharmacyData"
 import { useState, useEffect } from "react"
 import {
@@ -1186,13 +1187,10 @@ export default function Dispensing({ onNavigate }: DispensingProps) {
     // Synchronize with Outpatient Clinical Journey encounter
     try {
       const allEncs = db.getEncounters()
-      const targetName = (patientName || loadedRxMeta?.patientName || "").toLowerCase().trim()
-      const matched = allEncs.find((e) =>
-        (loadedRxMeta?.visitId && e.id === loadedRxMeta.visitId) ||
-        (loadedRxMeta?.uhid && e.umr === loadedRxMeta.uhid) ||
-        (loadedRxMeta?.patientId && e.umr === loadedRxMeta.patientId) ||
-        (targetName && e.patientName.toLowerCase().trim() === targetName)
-      )
+      const who = { ids: [loadedRxMeta?.uhid, loadedRxMeta?.patientId], name: patientName || loadedRxMeta?.patientName }
+      const matched =
+        allEncs.find((e) => Boolean(loadedRxMeta?.visitId) && e.id === loadedRxMeta?.visitId) ||
+        allEncs.find((e) => samePatient({ ids: [e.umr], name: e.patientName }, who))
       if (matched) {
         db.updateEncounter(matched.id, {
           pharmacyStatus: newDispensingStatus,

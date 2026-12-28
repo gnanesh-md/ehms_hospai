@@ -1,3 +1,4 @@
+import { PAYER_NOT_RECORDED } from "../lib/payer"
 import React, { useState, useEffect, useMemo } from "react"
 import {
   BillingDatabase,
@@ -550,7 +551,7 @@ export default function PaymentCollection() {
                           dateOfService: p.paymentDate
                             ? p.paymentDate.split("T")[0]
                             : "",
-                          insuranceProvider: "Self-Pay",
+                          insuranceProvider: PAYER_NOT_RECORDED,
                           policyNumber: "",
                           status: "Paid",
                           items: [

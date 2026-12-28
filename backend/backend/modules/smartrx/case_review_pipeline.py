@@ -13,14 +13,14 @@ import time
 
 import psycopg2
 
-from . import applicability, case_reference, case_review, claim_validator, consistency_validator, context as context_mod, engine, patient_context_service, retrieval
+from . import applicability, case_reference, case_review, claim_validator, consistency_validator, context as context_mod, engine, investigation_review, patient_context_service, retrieval
 from .knowledge import KnowledgeUnavailable, get_knowledge
 from .schemas import ValidationError, validate_evaluate
 
 logger = logging.getLogger(__name__)
 
 EMPTY_LISTS = {"concerns": [], "gaps": [], "alternatives": [], "symptom_matches": [], "questions": [], "condition_reviews": [], "medicine_reviews": [],
-               "positive_observations": [], "unverified_observations": [], "investigations": [], "fact_reviews": []}
+               "positive_observations": [], "unverified_observations": [], "investigations": [], "investigation_reviews": [], "fact_reviews": []}
 
 
 def empty_report(deterministic=None):
@@ -37,6 +37,33 @@ def run_engine(cur, body, hospital_id):
     except (ValidationError, KnowledgeUnavailable, psycopg2.Error) as exc:
         logger.warning("SmartRx case review: the engine did not run (%s)", exc)
         return None
+
+
+def _screen_alternatives(cur, body, hospital_id, report):
+    """A swap the model proposes goes through the same rules engine as a written medicine: the other medicines with the proposed one in place
+    of the one it replaces. One that raises a critical finding which is not there without it is withdrawn. One the engine could not check
+    completely stays, marked as not checked."""
+    proposed, report["alternatives_withdrawn"] = report.get("alternatives") or [], []
+    if not proposed:
+        return
+    evaluation = body.get("evaluation") if isinstance(body.get("evaluation"), dict) else {}
+    items = [i for i in (evaluation.get("items") or []) if isinstance(i, dict)]
+
+    def check(medicines):
+        return case_review.deterministic_view(run_engine(cur, {**body, "evaluation": {**evaluation, "items": medicines}}, hospital_id))
+
+    kept = []
+    for alt in proposed:
+        replaced = str(alt.get("instead_of") or "").strip().lower()
+        others = [i for i in items if not replaced or str(i.get("medicine") or "").strip().lower() != replaced]
+        without, with_it = check(others), check([*others, {"medicine": alt["option"]}])
+        already = {(a.get("drug_name"), a.get("title")) for a in without["alerts"] if a.get("severity") == "critical"}
+        new = [a for a in with_it["alerts"] if a.get("severity") == "critical" and (a.get("drug_name"), a.get("title")) not in already]
+        if new:
+            report["alternatives_withdrawn"].append({"option": alt["option"], "reason": new[0].get("title") or "A critical safety finding"})
+        else:
+            kept.append({**alt, "safety_checked": with_it["ran"] and with_it["check_status"] == "complete"})
+    report["alternatives"] = kept
 
 
 def _verify(call_verifier, report, by_id):
@@ -157,13 +184,16 @@ def run_review(cur, body, hospital_id, *, call_model, call_verifier=None, on_sta
         parsed, retries = claim_validator.call_with_bounded_retry(lambda p: call_model(case_review.SYSTEM_PROMPT, p), prompt, max_retries=1)
         meta["retries"] = retries
         timings_ms["vllm_inference_ms"] = int((time.monotonic() - t_llm) * 1000)
-        report = case_review.assemble(parsed, facts=model_facts, deterministic=deterministic, prescribed=prescribed, resolved=resolved, known_symptoms=settled)
+        report = case_review.assemble(parsed, facts=model_facts, deterministic=deterministic, prescribed=prescribed, resolved=resolved, known_symptoms=settled,
+                                      ordered=investigation_review.ordered_tests(body), snapshot=snapshot)
+        _screen_alternatives(cur, body, hospital_id, report)
     except Exception as exc:  # noqa: BLE001   (unreachable model, bad JSON twice, breaker open: the engine's findings still go out)
         timings_ms["vllm_inference_ms"] = int((time.monotonic() - t_llm) * 1000)
         timings_ms["total_ms"] = int((time.monotonic() - t_total) * 1000)
         meta["ai_status"] = getattr(exc, "reason", "error")
         logger.warning("SmartRx case review unavailable (%s): %s", meta["ai_status"], exc)
-        out = {**empty_report(deterministic), "status": "unavailable", "reason": meta["ai_status"], "context": _context_view(snapshot)}
+        out = {**empty_report(deterministic), "status": "unavailable", "reason": meta["ai_status"], "context": _context_view(snapshot),
+               "investigation_reviews": investigation_review.unassessed(investigation_review.ordered_tests(body), snapshot)}
         out["conclusion"] = case_review.conclusion(out, deterministic, ai_ok=False)
         note("model", "failed", "the AI model did not answer; the rule findings are kept")
         note("check", "skipped", "nothing to check")
@@ -188,7 +218,8 @@ def run_review(cur, body, hospital_id, *, call_model, call_verifier=None, on_sta
         note("check", "done" if verdicts is not None else "failed",
              f"{meta['validation_rejects']} statement(s) removed" if verdicts is not None else "the check did not run")
 
-    cited = {i for key in ("concerns", "alternatives", "symptom_matches", "questions", "positive_observations", "medicine_reviews", "condition_reviews")
+    cited = {i for key in ("concerns", "alternatives", "symptom_matches", "questions", "positive_observations", "medicine_reviews", "condition_reviews",
+                                  "investigation_reviews")
              for row in report[key] for i in row.get("evidence", [])}
     applying = [v for v in report["fact_reviews"] if v["applies"]]
     shown = cited | {v["id"] for v in applying}

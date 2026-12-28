@@ -15,6 +15,15 @@ def _conn():
     return psycopg2.connect(dsn)
 
 
+def _migrate():
+    """Schema changes are the owner's: under two-role security the runtime role in DATABASE_URL may not create anything."""
+    conn = psycopg2.connect(os.environ.get("DATABASE_ADMIN_URL") or os.environ["DATABASE_URL"])
+    try:
+        migrate.run(conn)
+    finally:
+        conn.close()
+
+
 def test_conflict_detection_and_quote_verification_and_pii_stripping():
     state, items = pcs.detect_allergy_conflicts([
         {"value": "Penicillin", "state": "confirmed", "source_table": "smartrx.patient_allergy"},
@@ -48,13 +57,14 @@ def test_tenant_isolation_unknowns_and_stale_invalidation():
     sid = str(uuid.uuid4())
     pid = f"STAGE3_TEST_{sid[:8]}"
     try:
-        migrate.run(conn)
+        _migrate()
         snap1 = pcs.assemble_patient_context(conn, hospital_id=999001, patient_id=pid, encounter_id="E1")
         assert snap1["allergies"]["state"] == "unknown"
         assert snap1["vitals"]["state"] == "unknown"
         assert snap1["labs"]["state"] == "unknown"
 
         cur = conn.cursor()
+        cur.execute("SELECT set_config('app.current_hospital_id', '999001', false)")     # a direct connection says which hospital it is
         cur.execute(
             """
             INSERT INTO smartrx.ai_review_session

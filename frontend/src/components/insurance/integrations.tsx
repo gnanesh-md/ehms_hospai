@@ -282,7 +282,7 @@ export function AdmissionPaymentType({
   const cases = usePatientCases({ patientId, patientName })
   const active = cases.find(isActive)
   const policies = useMemo(() => (patientId || patientName ? E.getPatientPolicies({ id: patientId, name: patientName }).filter((p) => p.status === "Active") : []), [patientId, patientName, cases.length])
-  const [choice, setChoice] = useState<PaymentChoice>(active ? "Insurance / Cashless" : "Self Pay")
+  const [choice, setChoice] = useState<PaymentChoice | null>(active ? "Insurance / Cashless" : null) // nothing is chosen for the desk
   const [policyId, setPolicyId] = useState<string>("")
 
   if (!patientId && !patientName) return null
@@ -299,7 +299,7 @@ export function AdmissionPaymentType({
 
   const openWith = (p: Parameters<typeof E.openEncounterCase>[1]) => {
     let id = ""
-    if (attempt(notify, () => (id = E.openEncounterCase({ patientId, patientName, encounterType, department, attendingDoctor }, { ...p, paymentType: choice === "Self Pay" ? "Insurance / Cashless" : choice }).id), `Insurance case opened for ${patientName} — the insurance desk will verify eligibility.`))
+    if (attempt(notify, () => (id = E.openEncounterCase({ patientId, patientName, encounterType, department, attendingDoctor }, { ...p, paymentType: !choice || choice === "Self Pay" ? "Insurance / Cashless" : choice }).id), `Insurance case opened for ${patientName} — the insurance desk will verify eligibility.`))
       openInsurance("insurance_preauth", id)
   }
 
@@ -313,7 +313,7 @@ export function AdmissionPaymentType({
         <Choice active={choice === "Corporate"} emoji="" title="Corporate" onClick={() => setChoice("Corporate")} />
         <Choice active={choice === "Government Scheme"} emoji="" title="Government Scheme" onClick={() => setChoice("Government Scheme")} />
       </div>
-      {choice !== "Self Pay" && (
+      {choice && choice !== "Self Pay" && (
         <div className="border border-slate-100 p-3 space-y-3">
           {policies.length > 0 && (
             <div className="flex flex-wrap items-end gap-2">

@@ -76,7 +76,7 @@ export default function InpatientRounds({
     return erVisits.filter(
       (v) =>
         matchesDoctorVisit(v.assigned_doctor_name, doctor.name) &&
-        !mine.some((c) => c.erVisitId === v.id)
+        !mine.some((c) => !!c.erVisitNo && c.erVisitNo === v.visit_no)
     )
   }, [erVisits, doctor.name, mine])
 

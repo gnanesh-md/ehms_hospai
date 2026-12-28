@@ -1,0 +1,190 @@
+{
+ "note": "Held-out engineering check, written 23 December 2026 before the review's dose and danger-sign searches were added. Not reviewed by a clinician.",
+ "queries": [
+  {
+   "id": "malaria-primaquine-dose",
+   "category": "dose",
+   "critical": true,
+   "query": "primaquine dose for vivax malaria",
+   "diagnosis": "Plasmodium vivax malaria",
+   "medicines": [
+    "primaquine"
+   ],
+   "sources": [
+    "SRC_067",
+    "SRC_256",
+    "SRC_257"
+   ],
+   "all_of": [
+    "primaquine",
+    "mg ?/ ?kg|\\b\\d+(\\.\\d+)? ?mg\\b",
+    "vivax"
+   ]
+  },
+  {
+   "id": "malaria-severe",
+   "category": "red_flag",
+   "critical": true,
+   "query": "features of severe malaria needing urgent care",
+   "diagnosis": "Malaria",
+   "medicines": [
+    "chloroquine"
+   ],
+   "sources": [
+    "SRC_067",
+    "SRC_256",
+    "SRC_257"
+   ],
+   "all_of": [
+    "severe|complicated",
+    "convulsion|impaired consciousness|coma|jaundice|renal failure"
+   ]
+  },
+  {
+   "id": "dengue-warning",
+   "category": "red_flag",
+   "critical": true,
+   "query": "dengue warning signs for admission",
+   "diagnosis": "Dengue fever",
+   "medicines": [
+    "paracetamol"
+   ],
+   "sources": [
+    "SRC_173",
+    "SRC_255"
+   ],
+   "all_of": [
+    "warning sign",
+    "abdominal pain|persistent vomiting|bleeding|lethargy"
+   ]
+  },
+  {
+   "id": "dengue-paracetamol-dose",
+   "category": "dose",
+   "critical": false,
+   "query": "paracetamol dose in dengue",
+   "diagnosis": "Dengue fever",
+   "medicines": [
+    "paracetamol"
+   ],
+   "sources": [
+    "SRC_173",
+    "SRC_255"
+   ],
+   "all_of": [
+    "paracetamol",
+    "mg ?/ ?kg|\\b\\d+ ?mg\\b"
+   ]
+  },
+  {
+   "id": "tb-drug-dose",
+   "category": "dose",
+   "critical": true,
+   "query": "first line antitubercular drug dosage by weight",
+   "diagnosis": "Pulmonary tuberculosis",
+   "medicines": [
+    "isoniazid",
+    "rifampicin"
+   ],
+   "sources": [
+    "SRC_126",
+    "SRC_242",
+    "SRC_244",
+    "SRC_241"
+   ],
+   "all_of": [
+    "isoniazid|\\bINH\\b|HRZE",
+    "mg ?/ ?kg|weight band"
+   ]
+  },
+  {
+   "id": "tb-hepatotoxicity",
+   "category": "red_flag",
+   "critical": true,
+   "query": "when to stop antitubercular treatment for liver injury",
+   "diagnosis": "Pulmonary tuberculosis",
+   "medicines": [
+    "pyrazinamide"
+   ],
+   "sources": [
+    "SRC_243",
+    "SRC_242",
+    "SRC_126"
+   ],
+   "all_of": [
+    "hepatitis|hepatotox",
+    "jaundice|ALT|transaminase|five times|5 times"
+   ]
+  },
+  {
+   "id": "snakebite-asv-dose",
+   "category": "dose",
+   "critical": true,
+   "query": "anti snake venom initial dose",
+   "diagnosis": "Snake bite",
+   "medicines": [
+    "anti snake venom"
+   ],
+   "sources": [
+    "SRC_046",
+    "SRC_047"
+   ],
+   "all_of": [
+    "ASV|anti[- ]snake[- ]venom",
+    "vials?"
+   ]
+  },
+  {
+   "id": "snakebite-neuro",
+   "category": "red_flag",
+   "critical": true,
+   "query": "neurotoxic envenoming signs after snake bite",
+   "diagnosis": "Snake bite",
+   "medicines": [
+    "neostigmine"
+   ],
+   "sources": [
+    "SRC_046",
+    "SRC_047"
+   ],
+   "all_of": [
+    "ptosis",
+    "neurotox|paraly|respiratory"
+   ]
+  },
+  {
+   "id": "epilepsy-status",
+   "category": "red_flag",
+   "critical": true,
+   "query": "status epilepticus emergency management",
+   "diagnosis": "Epilepsy",
+   "medicines": [
+    "phenytoin"
+   ],
+   "sources": [
+    "SRC_035"
+   ],
+   "all_of": [
+    "status epilepticus",
+    "lorazepam|diazepam|midazolam"
+   ]
+  },
+  {
+   "id": "epilepsy-valproate-dose",
+   "category": "dose",
+   "critical": true,
+   "query": "sodium valproate maintenance dose",
+   "diagnosis": "Epilepsy",
+   "medicines": [
+    "sodium valproate"
+   ],
+   "sources": [
+    "SRC_035"
+   ],
+   "all_of": [
+    "valproate",
+    "mg ?/ ?kg|\\b\\d+ ?mg\\b"
+   ]
+  }
+ ]
+}

@@ -79,7 +79,7 @@ export default function ClaimDocumentPreviewModal({
           if (cancelled) return
           const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise
           if (cancelled) {
-            void pdf.destroy()
+            void pdf.loadingTask.destroy()
             return
           }
           setPdfDoc(pdf)

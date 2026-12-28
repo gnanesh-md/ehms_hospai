@@ -18,17 +18,17 @@ const ok = (alerts: SmartRxAlert[], extra: Record<string, unknown> = {}): SmartR
 })
 const panel = (state: any) => html(<SmartRxPanel state={state} acks={{}} onAcknowledge={() => {}} />)
 const item = (over: Record<string, unknown>) => ({ index: 0, input: "Diclofenac 50 mg", matched: true, ingredients: ["Diclofenac"], ...over })
-const notCovered = { verdict: "not_covered", label: "No rule on file · verify manually", message: "nothing was checked", suggestion: "Check it yourself" }
+const notCovered = { verdict: "not_covered", label: "Approved rule unavailable · verify manually", message: "nothing was checked", suggestion: "Check it yourself" }
 const withDrug = (assessment: Record<string, unknown>, extra: Record<string, unknown> = {}, ai?: unknown) =>
   panel({ status: "ready", aiReview: ai, outcome: ok([], { items: [item({ assessment })], coverage: { drugs_without_rules: ["Diclofenac 50 mg"] }, ...extra }) })
 
 // ── a recognised drug with no rule must never read as "checked and safe" ──────────────────────────
 const noRule = withDrug(notCovered)
-check("a drug with no rule gets a banner naming it", /data-testid="smartrx-no-rule-banner"/.test(noRule) && /No safety rule on file for:/.test(noRule) && /Diclofenac 50 mg/.test(noRule))
-check("a drug with no rule is not shown as safe", /No rule on file · verify/.test(noRule) && !/Passed \/ Safe/.test(noRule))
+check("a drug with no rule gets a banner naming it", /data-testid="smartrx-no-rule-banner"/.test(noRule) && /No approved safety rule for:/.test(noRule) && /Diclofenac 50 mg/.test(noRule))
+check("a drug with no rule is not shown as safe", /Approved rule unavailable · verify/.test(noRule) && !/Passed \/ Safe/.test(noRule))
 
 const aiOkay = withDrug(notCovered, {}, { status: "ok", overall_summary: "", items: [{ medicine: "Diclofenac 50 mg", verdict: "okay", treats_condition: "pain", alert: null, suggestion: "" }] })
-check("the AI review cannot turn a no-rule drug green", /No rule on file · verify/.test(aiOkay) && !/Passed \/ Safe/.test(aiOkay))
+check("the AI review cannot turn a no-rule drug green", /Approved rule unavailable · verify/.test(aiOkay) && !/Passed \/ Safe/.test(aiOkay))
 
 const aiAvoid = withDrug(notCovered, {}, { status: "ok", overall_summary: "", items: [{ medicine: "Diclofenac 50 mg", verdict: "avoid", treats_condition: "pain", alert: "kidney", suggestion: "" }] })
 check("a warning from the AI review is still shown for a no-rule drug", /High Risk \/ Avoid/.test(aiAvoid))

@@ -5,7 +5,7 @@ import time
 import urllib.request
 
 from shared.audit import log_audit_event
-from utils.database import add_manual_patient_vital, get_patient
+from utils.database import add_manual_patient_vital, get_patient, tenant_scope
 
 from modules.devices.normalizers import normalize_vitals_payload
 from modules.devices.store import (
@@ -167,7 +167,8 @@ def start_device_poller() -> None:
                         continue
                     last_polled[dev["id"]] = now
                     try:
-                        poll_device(dev)
+                        with tenant_scope(dev["hospital_id"]):      # a background thread has no request to take it from
+                            poll_device(dev)
                     except Exception:
                         pass
             except Exception:

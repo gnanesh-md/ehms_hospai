@@ -1,3 +1,4 @@
+import { latestOnly } from "../lib/latestOnly"
 import React, { useState, useEffect, useMemo } from "react"
 import {
   FiArrowLeft,
@@ -105,10 +106,14 @@ export default function Triage({
     }
   }
 
+  const [beginDetailLoad] = useState(latestOnly)
   const loadDetail = async (visitId: number) => {
+    const stillWanted = beginDetailLoad()
+    setDetail(null)
     setDetailLoading(true)
     try {
       const data = await apiFetch<any>(`/api/er/visits/${visitId}`)
+      if (!stillWanted()) return
       const visitRecord = data?.visit || data
       if (visitRecord && (visitRecord.id || visitRecord.patient_name || visitRecord.patient || visitRecord.visit_no)) {
         setDetail(visitRecord)
@@ -117,10 +122,11 @@ export default function Triage({
         setDetail((local as any) || null)
       }
     } catch {
+      if (!stillWanted()) return
       const local = ErDatabase.getVisit(visitId)
       setDetail((local as any) || null)
     } finally {
-      setDetailLoading(false)
+      if (stillWanted()) setDetailLoading(false)
     }
   }
 

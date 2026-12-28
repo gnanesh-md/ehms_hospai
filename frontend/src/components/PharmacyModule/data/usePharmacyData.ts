@@ -64,7 +64,8 @@ function prescriptionStage(
 
   if (isAwaitingVerification(status)) return "pending"
 
-  switch (status) {
+  // Server rows can carry statuses the local type does not list ("Partially Dispensed").
+  switch (String(status)) {
     case "Dispensed":
     case "Partially Dispensed":
       return "dispensed"
@@ -296,6 +297,8 @@ export function usePharmacyData() {
       const gstRate = m.taxPercentage !== undefined ? m.taxPercentage : 5
 
       return {
+        // Keep the catalogue's own fields: medicine matching reads medicineName, brandName and genericName.
+        ...m,
         id: m.id,
         name: m.brandName || m.medicineName,
         generic: m.genericName,

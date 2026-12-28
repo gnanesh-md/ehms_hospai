@@ -15,6 +15,15 @@ def _conn():
     return psycopg2.connect(dsn)
 
 
+def _migrate():
+    """Schema changes are the owner's: under two-role security the runtime role in DATABASE_URL may not create anything."""
+    conn = psycopg2.connect(os.environ.get("DATABASE_ADMIN_URL") or os.environ["DATABASE_URL"])
+    try:
+        migrate.run(conn)
+    finally:
+        conn.close()
+
+
 def test_ingestion_refuses_missing_source_and_ai_author():
     bad_rows = [
         {"drug_key": "ibuprofen", "drug_name": "Ibuprofen", "parameter_name": "eGFR", "frequency": "baseline", "extracted_by": "Dr. A"},
@@ -35,7 +44,7 @@ def test_ingestion_refuses_missing_source_and_ai_author():
 def test_migration_017_ingestion_draft_only_and_review_queue_history():
     conn = _conn()
     try:
-        migrate.run(conn)
+        _migrate()
         cur = conn.cursor()
 
         # 1. Ingestion writes DRAFT / UNREVIEWED only and deduplicates

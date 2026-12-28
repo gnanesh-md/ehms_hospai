@@ -7,6 +7,7 @@
 // validated state transition, is written to the audit trail, and is mirrored
 // onto the IP bill through BillingDatabase so Billing always agrees.
 
+import { hasSponsor } from "../lib/payer"
 import { InsuranceSync } from "./insuranceSync"
 import { buildClaimEmailPackage } from "./insuranceEmailTemplate"
 import { volatileGetItem, volatileSetItem } from "../lib/volatileStore"
@@ -1065,7 +1066,7 @@ export class InsuranceEngineService {
 
     for (const b of bills) {
       if (!isCashlessEligible(b)) continue
-      const insured = !!b.insuranceProvider && b.insuranceProvider !== "Self-Pay"
+      const insured = hasSponsor(b.insuranceProvider)
       let c = cases.find((x) => x.billingClaimId === b.id)
       // A case opened at admission / in ER before any bill existed claims the
       // first open bill raised for that patient.
@@ -1310,7 +1311,7 @@ export class InsuranceEngineService {
     return BillingDatabase.getClaims().filter(
       (b) =>
         isCashlessEligible(b) &&
-        (b.insuranceProvider === "Self-Pay" || !b.insuranceProvider) &&
+        !hasSponsor(b.insuranceProvider) &&
         b.status !== "Paid" &&
         !cases.some((c) => c.billingClaimId === b.id),
     )
@@ -2027,6 +2028,9 @@ export class InsuranceEngineService {
           c.eligibility = {
             status: "Not Eligible",
             method: "Email",
+            policyActive: false,
+            roomEligibilityNote: "",
+            deductibleRemaining: 0,
             inNetwork: false,
             sumInsured: c.policy.sumInsured,
             balanceAvailable: 0,
@@ -2053,6 +2057,9 @@ export class InsuranceEngineService {
         c.eligibility = {
           status: "Eligible",
           method: "Email",
+          policyActive: true,
+          roomEligibilityNote: "",
+          deductibleRemaining: 0,
           inNetwork: true,
           sumInsured: c.policy.sumInsured,
           balanceAvailable: c.policy.balanceAvailable,
@@ -2269,7 +2276,7 @@ export class InsuranceEngineService {
         }
         ;(b.items || []).forEach((it, idx) => {
           const billKey = b.id || b.billNumber || "bill"
-          const key = `${billKey}_${(it.medicineName || "").trim().toLowerCase()}_${it.id || idx}`
+          const key = `${billKey}_${(it.medicineName || "").trim().toLowerCase()}_${idx}`
           if (seenPharmKeys.has(key)) return
           seenPharmKeys.add(key)
           pharmacyItems.push({

@@ -1,4 +1,4 @@
-import { buildTimeline } from "../src/lib/timelineModel"
+import { buildTimeline, toVisitEvent } from "../src/lib/timelineModel"
 let failed = 0
 const check = (n: string, ok: boolean, d = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${n}${ok ? "" : " -> " + d}`); if (!ok) failed++ }
 const rows = buildTimeline(
@@ -11,5 +11,10 @@ check("a rejected fact is a consultation event with who and what", rows.some((r)
 check("the safety check row carries its rule-set version", rows.find((r) => r.title === "Safety check run")?.version === "2026.12-abc")
 check("a patient-check correction reads as such, without a fake drug name", rows.some((r) => r.category === "Patient check" && !r.detail.includes("(patient context)")))
 check("the doctor's decision on the AI review is a Decision", rows.some((r) => r.category === "Decision" && r.title.includes("AI review")))
+// a row as the server sends it: without the mapping the timeline crashed on every real visit
+const served = buildTimeline([toVisitEvent({ id: 4, event_name: "Diagnostic Orders Placed", event_description: "Placed 2 orders", actor: "e2edoc", created_at: "2026-12-24 04:45:48" } as any)], [])
+check("a server visit event is shown with its name and description", served[0]?.title === "Diagnostic Orders Placed" && served[0]?.detail === "Placed 2 orders" && served[0]?.category === "Orders", JSON.stringify(served[0]))
+check("a row with no name does not break the timeline", buildTimeline([toVisitEvent({ id: 5 })], []).length === 1)
+
 if (failed) { console.log(`\n${failed} FAILED`); process.exit(1) }
 console.log("\nall passed")

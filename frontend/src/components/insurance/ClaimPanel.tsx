@@ -1,3 +1,4 @@
+import { SELF_PAY, hasSponsor } from "../../lib/payer"
 import React, { useEffect, useState } from "react"
 import { AlertTriangle, Check, X } from "lucide-react"
 import {
@@ -38,6 +39,7 @@ export const TPAS = [
 
 export type ClaimStage =
   | "Self-pay"
+  | "Payer not recorded"
   | "Pre-auth needed"
   | "Pre-auth pending"
   | "To claim"
@@ -49,7 +51,7 @@ export type ClaimStage =
   | "Settled"
 
 export const isInsured = (c: ClaimRecord) =>
-  !!c.insuranceProvider && c.insuranceProvider !== "Self-Pay"
+  hasSponsor(c.insuranceProvider)
 
 /** Handed to insurance by a billing counter (cashless). */
 export const isBilledToInsurance = (c: ClaimRecord) => !!c.tpa?.billedAt
@@ -63,7 +65,7 @@ export const claimAmountOf = (c: ClaimRecord) =>
 
 /** Where a claim stands with the insurance company. */
 export function claimStage(c: ClaimRecord): ClaimStage {
-  if (!isInsured(c)) return "Self-pay"
+  if (!isInsured(c)) return c.insuranceProvider === SELF_PAY ? "Self-pay" : "Payer not recorded"
   if (c.tpa?.settledAt || c.status === "Paid") return "Settled"
   if (c.status === "Denied" || c.status === "Rejected") return "Denied"
   if (c.status === "Appeal") return "Appeal"
@@ -78,6 +80,7 @@ export function claimStage(c: ClaimRecord): ClaimStage {
 
 const STAGE_STYLE: Record<ClaimStage, string> = {
   "Self-pay": "bg-slate-100 text-slate-700 border-slate-300",
+  "Payer not recorded": "bg-amber-50 text-amber-800 border-amber-300",
   "Pre-auth needed": "bg-amber-50 text-amber-800 border-amber-300",
   "Pre-auth pending": "bg-amber-50 text-amber-800 border-amber-300",
   "To claim": "bg-blue-50 text-blue-800 border-blue-300",

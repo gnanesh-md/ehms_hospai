@@ -180,8 +180,11 @@ export default function PatientRecordPage({ code = "", cardToken = null, embedde
                 age: pAge,
                 sex: pGender,
                 phone: pPhone,
+                bloodGroup: null,
+                address: null,
+                registeredOn: null,
               },
-              status: { kind: "OP" },
+              status: { kind: "OP", bed: null },
               opVisits: [],
               stays: [],
               consultations: [],
@@ -408,7 +411,7 @@ export default function PatientRecordPage({ code = "", cardToken = null, embedde
       opNumber: latestVisit?.opNo || "OP",
       patientName: r.patient.name || r.id,
       age: typeof r.patient.age === "number" ? r.patient.age : parseInt(String(r.patient.age || 0)) || 0,
-      sex: (r.patient.sex as any) || "Male",
+      sex: r.patient.sex === "Female" || r.patient.sex === "Other" ? r.patient.sex : "Male",
       phone: r.patient.phone || "",
       address: r.patient.address || "",
       bloodGroup: r.patient.bloodGroup || "",
@@ -433,14 +436,24 @@ export default function PatientRecordPage({ code = "", cardToken = null, embedde
         }))
       ),
       investigations: r.labOrders.flatMap((o) => o.tests.map((t) => t.name)),
-      vitals: {},
+      vitals: { bp: "", pulse: "", temp: "", spo2: "", weight: "", notes: "" },
+      aiSpecialty: "",
+      aiDoctor: "",
+      aiConfidence: 0,
+      doctorGenderPref: "Any",
+      doctorStatus: "Available",
+      queueToken: "",
+      queuePosition: 0,
+      room: "",
+      furtherAction: "None",
+      timestamps: { arrival: latestVisit?.at ? new Date(latestVisit.at).toISOString() : "" },
       billing: {
         consultationFee: 0,
         labFee: 0,
         total: r.billing.billed || 0,
         status: r.billing.billed > 0 && r.billing.due === 0 ? "Paid" : "Pending",
       } as any,
-    } as DBOPEncounter
+    } satisfies DBOPEncounter
   }, [r])
 
   const handleSendWhatsApp = async () => {
@@ -793,7 +806,7 @@ export default function PatientRecordPage({ code = "", cardToken = null, embedde
                     ["Paid", money(r.billing.paid)],
                     ["Due", money(r.billing.due)],
                     ["ICU chart days", r.icuDays.length],
-                    ["Insurance", r.insurance.policies[0]?.insurer || "Self-pay"],
+                    ["Insurance", r.insurance.policies[0]?.insurer || "No policy on file"],
                     ["Radiology", r.radiology.length],
                     ["Doctor notes", r.server.notes.length + r.ward.notes.filter((n) => n.kind === "doctor").length],
                     ["Nurse notes", r.ward.notes.filter((n) => n.kind === "nurse").length],
@@ -961,7 +974,7 @@ export default function PatientRecordPage({ code = "", cardToken = null, embedde
 
                   {/* Stage 4: Nurse Station Assessment & Vitals */}
                   {(() => {
-                    const v = previewEncounter?.vitals || {}
+                    const v: Partial<DBOPEncounter["vitals"]> = previewEncounter?.vitals || {}
                     const vitalsRecorded = hasActualVitalsValues(v)
                     return (
                       <div className="relative">

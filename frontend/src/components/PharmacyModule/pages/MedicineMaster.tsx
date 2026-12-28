@@ -671,8 +671,8 @@ export default function MedicineMaster({ onNavigate }: MedicineMasterProps) {
                 title="Stock"
                 rows={[
                   ["Sellable Active Stock", `${selected.stock} units`],
-                  ...((selected as any).expiredStock > 0 ? [["Quarantined / Expired Stock", `${(selected as any).expiredStock} units (Non-sellable)`]] : []),
-                  ...((selected as any).totalStock && (selected as any).totalStock > selected.stock ? [["Total Batch Stock", `${(selected as any).totalStock} units`]] : []),
+                  ...(((selected as any).expiredStock > 0 ? [["Quarantined / Expired Stock", `${(selected as any).expiredStock} units (Non-sellable)`]] : []) satisfies [string, string][]),
+                  ...(((selected as any).totalStock && (selected as any).totalStock > selected.stock ? [["Total Batch Stock", `${(selected as any).totalStock} units`]] : []) satisfies [string, string][]),
                 ]}
               />
             </div>

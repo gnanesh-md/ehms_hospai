@@ -40,7 +40,10 @@ import SafetyTimeline from "./smartrx/SafetyTimeline"
 import { listOrderSets, removeOrderSet, saveOrderSet } from "../../services/doctorOrderSets"
 import { stockStatusFor, type StockKind } from "../../services/stockStatus"
 import { detectInterventions, matchesDrug, snapshotAlerted, type TrackedAlert } from "../../services/interventionTracker"
-import { LabOrderDatabase, priceForTest } from "../../services/labOrdersDb"
+import { LabOrderDatabase, investigationPrice } from "../../services/labOrdersDb"
+import { prepareForDispatch, resolveInvestigation } from "../../services/investigationResolution"
+import { findTestDefinition } from "../laboratory/labCatalogueSchema"
+import { InvestigationStatusLine } from "./InvestigationStatusLine"
 import { RadiologyWorkflowDb } from "../../services/radiologyWorkflowDb"
 import { screenRecords } from "../../lib/reviewRecords"
 import { calculateMedicineQuantity, planSupplyLocal } from "../../utils/prescriptionQuantity"
@@ -52,7 +55,7 @@ import {
   mergeRefinedLabTests,
   PrescriptionSplit,
 } from "../../lib/prescriptionAI"
-import { cleanDictation } from "../../services/dictation"
+import { cleanDictation, vocabulary } from "../../services/dictation"
 import {
   createLiveVoiceSampler,
   LiveVoiceSampler,
@@ -65,17 +68,18 @@ import {
   buildTurn,
   ConsultationNoteSummary,
   diarizeTranscript,
+  diarizeWhisperSegments,
   parsePastedConsultation,
   formatTranscript,
   setTurnSpeaker,
   Speaker,
   summariseConsultation,
   TranscriptTurn,
-  transcribeAudioWithWhisper,
+  transcribeConsultationWithWhisper,
   WHISPER_LANGUAGES,
 } from "../../lib/medicalVoiceAI"
 import { missingInfo } from "../../lib/missingInfo"
-import { buildFacts, effectiveLabel, FACT_STATE, locateTurns, unresolvedSpeakers, type ClinicalFact, type FactReviews, type FactVerdict } from "../../lib/clinicalFactsView"
+import { buildFacts, effectiveLabel, factStatus, FACT_STATE, locateTurns, unresolvedSpeakers, type ClinicalFact, type FactReviews, type FactVerdict } from "../../lib/clinicalFactsView"
 import ContextReconciliation from "./ContextReconciliation"
 import MedicineSupply, { useSupplyPlans } from "./MedicineSupply"
 import UnifiedTimeline from "./UnifiedTimeline"
@@ -227,6 +231,15 @@ const EMPTY_MEDICATION: ParsedMedication = {
   quantity: 1,
 }
 
+const isVerifiedTest = (status: string) => status === "Completed" || status === "Verified"
+
+/** The hospital's orderable tests, in the shape the investigation matcher reads. */
+function investigationCatalogue(tests: ReturnType<typeof getOrderableTests>) {
+  return tests.map((t) => ({ name: t.name, code: t.code, category: t.kind, aliases: t.aliases, price: t.price }))
+}
+/** A lab test known by another name ("hemogram"): offered to the doctor to confirm. */
+const knownAs = (name: string) => findTestDefinition(name)?.name
+
 export default function DoctorPortal({
   doctor: initialDoctor,
   onOpenErVisit,
@@ -332,6 +345,8 @@ export default function DoctorPortal({
       }
       return next
     })
+    // the "check these investigations" warning describes the list as it was: the list shows what is still open
+    setError((current) => (current?.includes("in the investigations list before sending") ? null : current))
   }, [])
   const [diagnosis, setDiagnosis] = useState("")
   const [advice, setAdvice] = useState("")
@@ -528,6 +543,13 @@ export default function DoctorPortal({
     () => (selected ? LabOrderDatabase.getOrdersForPatient(selected.umr) : []),
     [selected, revision],
   )
+
+  // by record number only: a namesake's scan must never be listed here
+  const patientScans = useMemo(() => {
+    const id = String(selected?.umr ?? "").toUpperCase()
+    if (!id) return []
+    return RadiologyWorkflowDb.getStudies().filter((st) => [st.umr, st.mrn].some((v) => String(v ?? "").toUpperCase() === id))
+  }, [selected, revision])
 
   // The clinical note is derived from the turns on every change, never stored as
   // a separate editable copy -- so it cannot drift away from the conversation it
@@ -1273,6 +1295,21 @@ function rescueShortFormMedications(
         setCtxDrawer(true)
         return
       }
+      // An investigation the catalogue cannot order and bill as written waits for the doctor. It is never dropped from the list.
+      if (targets.lab !== false) {
+        const all = override?.labTests ?? labTests
+        const waitingToGo = all.filter((t) => !(isRadiologyTest(t.name, t.category) ? consultation?.radiologyOrderRef : consultation?.labOrderId))
+        const prepared = prepareForDispatch(waitingToGo, investigationCatalogue(getOrderableTests()), knownAs)
+        if (prepared.blocked.length) {
+          setTab("review")
+          setError(
+            `Check ${prepared.blocked.map((r) => r.test.name).join(", ")} in the investigations list before sending: each needs a catalogue test chosen, or "Send as written".${meds.length ? " Medicines can be sent on their own." : ""}`,
+          )
+          return
+        }
+        const matched = new Map(prepared.tests.map((t, i) => [waitingToGo.filter((w) => w.name.trim())[i], t]))
+        override = { medications: override?.medications ?? medications, labTests: all.map((t) => matched.get(t) ?? t) }
+      }
       if (!onlyInvestigations && meds.length) {
         const unreadable = meds.filter((m) => planSupplyLocal(m.dosage, m.frequency, m.duration).status === "needs_frequency")
         if (unreadable.length) {
@@ -1432,6 +1469,11 @@ function rescueShortFormMedications(
     linesWithUnreadableFrequency: medications.filter((m) => m.name.trim() && planSupplyLocal(m.dosage, m.frequency, m.duration).status === "needs_frequency").length,
     medicineCount: medications.filter((m) => m.name.trim()).length,
     investigationCount: labTests.length,
+    uncheckedInvestigations: prepareForDispatch(
+      labTests.filter((t) => !(isRadiologyTest(t.name, t.category) ? consultation?.radiologyOrderRef : consultation?.labOrderId)),
+      investigationCatalogue(getOrderableTests()),
+      knownAs,
+    ).blocked.length,
     hasDiagnosis: !!diagnosis.trim(),
     allergyRecorded: (smartRxPatient?.allergies ?? []).length > 0,
   })
@@ -1980,6 +2022,7 @@ function rescueShortFormMedications(
                     notification={selected}
                     context={context}
                     labOrders={patientLabOrders}
+                    scans={patientScans}
                     recordedAllergies={allergyTexts(allergies, false)}
                     noKnownAllergy={noKnownAllergy}
                     reportedAllergies={reportedReactions.map((r) => r.drug)}
@@ -2993,6 +3036,7 @@ function PatientContextPanel({
   notification,
   context,
   labOrders,
+  scans,
   recordedAllergies = [],
   noKnownAllergy = false,
   reportedAllergies = [],
@@ -3007,6 +3051,7 @@ function PatientContextPanel({
   notification: DoctorNotification
   context: NonNullable<ReturnType<typeof DoctorPortalDatabase.getPatientContext>>
   labOrders: ReturnType<typeof LabOrderDatabase.getOrdersForPatient>
+  scans: ReturnType<typeof RadiologyWorkflowDb.getStudies>
   recordedAllergies?: string[]
   noKnownAllergy?: boolean
   reportedAllergies?: string[]
@@ -3040,14 +3085,15 @@ function PatientContextPanel({
     { id: "summary", label: "Patient Summary", icon: ClipboardList },
     { id: "history", label: `Medical History (${previousVisits.length})`, icon: History },
     { id: "meds", label: `Current Medications (${recentMeds.length})`, icon: Pill },
-    { id: "reports", label: `Reports (${labOrders.length})`, icon: FlaskConical },
+    { id: "reports", label: `Reports (${labOrders.length + scans.length})`, icon: FlaskConical },
     { id: "vitals", label: "Vitals", icon: HeartPulse },
   ]
 
   // Latest result of a lab test whose name matches, for the Key Information strip.
   const latestResult = (pattern: RegExp): string => {
     for (const order of [...labOrders].reverse()) {
-      const test = order.tests.find((t) => pattern.test(t.name) && t.result)
+      // the key-information strip quotes verified results only
+      const test = order.tests.find((t) => pattern.test(t.name) && t.result && isVerifiedTest(t.status))
       if (test) return `${test.result}${test.resultUnit ? ` ${test.resultUnit}` : ""}`
     }
     return "--"
@@ -3228,7 +3274,7 @@ function PatientContextPanel({
                       className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1] p-3 text-center cursor-pointer transition-colors"
                     >
                       <div className="text-[12.5px] font-bold text-[#0F172A]">View Reports</div>
-                      <div className="text-[11.5px] text-[#64748B] mt-0.5">{labOrders.length} lab order(s)</div>
+                      <div className="text-[11.5px] text-[#64748B] mt-0.5">{labOrders.length} lab order(s) · {scans.length} scan(s)</div>
                     </button>
                     <button
                       type="button"
@@ -3321,8 +3367,30 @@ function PatientContextPanel({
 
           {subTab === "reports" && (
             <div>
+              {scans.length > 0 && (
+                <div className="mb-3 divide-y divide-[#F1F5F9] border border-[#E2E8F0] rounded-xl overflow-hidden">
+                  {scans.map((scan) => {
+                    // an unsigned report is not a result: only its progress is shown
+                    const signed = scan.reportStatus === "Finalized" || scan.reportStatus === "Final"
+                    return (
+                      <div key={scan.id} className="px-4 py-3 bg-white">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="text-[12px] font-semibold text-gray-900">{scan.study}</div>
+                          <StatusBadge status={signed ? "Finalized" : "Report pending"} />
+                        </div>
+                        {signed && (
+                          <div className="mt-1.5 space-y-1 text-[11.5px] text-[#475569]">
+                            <p><span className="font-semibold text-gray-800">Impression:</span> {(scan.impression || []).join(" ") || "--"}</p>
+                            <p><span className="font-semibold text-gray-800">Findings:</span> {(scan.findings || []).join(" ") || "--"}</p>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
               {labOrders.length === 0 ? (
-                <p className="text-[12.5px] text-[#64748B] italic py-2">No laboratory orders or reports on record.</p>
+                scans.length === 0 && <p className="text-[12.5px] text-[#64748B] italic py-2">No laboratory or radiology orders on record.</p>
               ) : (
                 <div className="divide-y divide-[#F1F5F9] border border-[#E2E8F0] rounded-xl overflow-hidden">
                   {labOrders.map((order) => (
@@ -3336,7 +3404,7 @@ function PatientContextPanel({
                           <div key={test.id} className="flex items-center justify-between text-[11.5px]">
                             <span className="text-[#475569]">{test.name}</span>
                             <span className={`font-mono ${test.flag === "Critical" ? "text-[#B91C1C] font-bold" : "text-gray-800"}`}>
-                              {test.result ? `${test.result} ${test.resultUnit || ""}` : test.status}
+                              {test.result ? `${test.result} ${test.resultUnit || ""}${isVerifiedTest(test.status) ? "" : " · awaiting verification"}` : test.status}
                             </span>
                           </div>
                         ))}
@@ -3608,10 +3676,13 @@ function ConsultationConversation({
 
   useEffect(() => {
     let cancelled = false
+    import("../../services/dictationVocab").then((m) => m.loadHospitalVocabulary()).catch(() => undefined)
     apiFetch<{ available?: boolean }>("/api/ai/transcribe/status")
       .then((res) => {
         if (cancelled) return
-        setWhisperAvailable(res?.available === true)
+        const available = res?.available === true
+        setWhisperAvailable(available)
+        if (available) setSttEngine("whisper")
       })
       .catch(() => {
         if (!cancelled) setWhisperAvailable(false)
@@ -3779,13 +3850,16 @@ function ConsultationConversation({
     setTranscribingWhisper(true)
     setMicError(null)
     try {
-      const rawText = await transcribeAudioWithWhisper(audioBlob, whisperLanguage)
-      if (!rawText.trim()) {
+      const res = await transcribeConsultationWithWhisper(audioBlob, whisperLanguage)
+      const rawText = res.text || ""
+      if (!rawText.trim() && res.segments.length === 0) {
         setMicError("Whisper STT processed the audio but found no spoken text.")
         return
       }
-      const cleanedWhisper = cleanDictation(rawText) || rawText
-      const parsedTurns = diarizeTranscript(cleanedWhisper)
+      const parsedTurns =
+        res.segments.length > 0
+          ? diarizeWhisperSegments(res.segments, elapsed, cleanDictation)
+          : diarizeTranscript(cleanDictation(rawText) || rawText)
       if (parsedTurns.length > 0) {
         const updatedTurns = [...turnsRef.current, ...parsedTurns]
         turnsRef.current = updatedTurns
@@ -3811,6 +3885,9 @@ function ConsultationConversation({
   const stopWhisper = useCallback(() => {
     if (timerRef.current) clearInterval(timerRef.current)
     timerRef.current = null
+    voiceSamplerRef.current?.stop()
+    voiceSamplerRef.current = null
+    setLivePitchHz(null)
     const finalDuration = Math.round((Date.now() - startedAtRef.current) / 1000)
     setListening(false)
 
@@ -3834,14 +3911,22 @@ function ConsultationConversation({
     setMicError(null)
     audioChunksRef.current = []
     try {
-      streamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true })
+      streamRef.current = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      })
     } catch {
       setMicError("Microphone access blocked. Please allow microphone permission or upload an audio file.")
       return
     }
 
-    startedAtRef.current = Date.now()
-    const recorder = new MediaRecorder(streamRef.current)
+    startedAtRef.current = Date.now() - elapsed * 1000
+    const mimeType =
+      typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : undefined
+    const recorder = mimeType
+      ? new MediaRecorder(streamRef.current, { mimeType })
+      : new MediaRecorder(streamRef.current)
     mediaRecorderRef.current = recorder
 
     recorder.ondataavailable = (event) => {
@@ -3851,11 +3936,13 @@ function ConsultationConversation({
     }
 
     recorder.start(1000)
+    voiceSamplerRef.current?.stop()
+    voiceSamplerRef.current = createLiveVoiceSampler(streamRef.current, setLivePitchHz)
     setListening(true)
     timerRef.current = setInterval(() => {
       setElapsed((prev) => prev + 1)
     }, 1000)
-  }, [])
+  }, [elapsed])
 
   const handleAudioFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
@@ -3929,6 +4016,7 @@ function ConsultationConversation({
 
     const pickBestAlternative = (result: any): string => {
       if (!result || result.length <= 1) return result?.[0]?.transcript || ""
+      const vocab = vocabulary()
       let bestText = result[0].transcript || ""
       let bestScore = -1
       for (let k = 0; k < result.length; k++) {
@@ -3946,7 +4034,13 @@ function ConsultationConversation({
           )
             ? 0.15
             : 0
-        const score = conf + medicalBonus
+        const vocabHits = vocab.size
+          ? cleaned
+              .toLowerCase()
+              .split(/\s+/)
+              .reduce((acc, w) => acc + (w.length >= 6 && vocab.has(w) ? 0.2 : 0), 0)
+          : 0
+        const score = conf + medicalBonus + vocabHits
         if (score > bestScore) {
           bestScore = score
           bestText = raw
@@ -4006,9 +4100,10 @@ function ConsultationConversation({
         stopWebSpeech()
       } else if (err === "network") {
         const msg =
-          "Browser speech service could not reach the network. Check internet or use Type / Paste."
+          "Browser speech service could not reach the network. Check internet or use Whisper / Type & Paste."
         setMicError(msg)
         toast.error(msg)
+        stopWebSpeech()
       }
     }
 
@@ -4778,7 +4873,7 @@ function ConsultationConversation({
                       </span>
                       <div className="flex flex-wrap gap-1.5 mt-1">
                         {facts.map((fact) => {
-                          const st = FACT_STATE[fact.state]
+                          const st = FACT_STATE[factStatus(fact, factReviews)]
                           const rv = factReviews[fact.id]
                           const label = effectiveLabel(fact, factReviews)
                           return (
@@ -4791,7 +4886,7 @@ function ConsultationConversation({
                               className={`text-[11px] font-semibold border px-2 py-0.5 rounded-full cursor-pointer ${st.cls} ${selectedFact === fact.id ? "ring-2 ring-[#7C3AED]" : ""} ${rv?.verdict === "rejected" ? "line-through opacity-50" : ""}`}
                             >
                               {st.icon} {label ?? fact.label}
-                              <span className="font-normal"> · {rv?.verdict === "verified" ? "verified" : rv?.verdict === "edited" ? "edited" : rv?.verdict === "rejected" ? "rejected" : st.label}</span>
+                              <span className="font-normal"> · {st.label}{rv?.verdict === "edited" ? " (edited)" : ""}</span>
                             </button>
                           )
                         })}
@@ -4802,7 +4897,7 @@ function ConsultationConversation({
                         return (
                           <div className="mt-2 rounded-lg border border-[#DDD6FE] bg-[#FAF5FF] p-2.5 space-y-1.5">
                             <p className="text-[12px] text-[#334155]">
-                              <b>{fact.label}</b> · {FACT_STATE[fact.state].label}
+                              <b>{fact.label}</b> · {FACT_STATE[factStatus(fact, factReviews)].label}
                               {fact.detail ? ` · ${fact.detail}` : ""}
                             </p>
                             <p className="text-[11px] text-[#64748B]">
@@ -5903,6 +5998,7 @@ function PrescriptionSheetStep({
                           <span className="text-[#DC2626]"> · STAT</span>
                         )}
                       </div>
+                      <InvestigationStatusLine resolved={resolveInvestigation(test, investigationCatalogue(getOrderableTests()), knownAs)} />
                     </div>
                     <span className="text-[11.5px] font-semibold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-none flex-shrink-0">
                       Lab Order
@@ -6231,10 +6327,11 @@ function ReviewAndDispatch({
   }, [])
   const orderable = getOrderableTests()
   const findOrderable = (name: string) => orderable.find((t) => t.name.toLowerCase() === name.trim().toLowerCase())
-  const labTotal = labTests.reduce(
-    (sum, test) => sum + priceForTest(test.name),
-    0,
-  )
+  const catalogue = investigationCatalogue(orderable)
+  const labTotal = labTests.reduce((sum, test) => {
+    const { result, sentUnpriced } = resolveInvestigation(test, catalogue, knownAs)
+    return sum + (sentUnpriced ? 0 : (result.status === "MATCHED" && result.matched?.price) || 0)
+  }, 0)
   const alreadyDispatched = consultation?.dispatch === "Dispatched"
   // Each half locks on its own receipt. Medicines already at the pharmacy must
   // not be edited here -- the pharmacist is looking at them -- but investigations
@@ -6770,6 +6867,7 @@ function ReviewAndDispatch({
                 </thead>
                 <tbody className="divide-y divide-[#F1F5F9]">
                   {labTests.map((test, index) => {
+                    const resolved = resolveInvestigation(test, catalogue, knownAs)
                     const update = (
                       field: keyof ParsedLabTest,
                       value: string,
@@ -6795,12 +6893,16 @@ function ReviewAndDispatch({
                               onLabTests(
                                 labTests.map((t, i) =>
                                   i === index
-                                    ? { ...t, name: typed, category: hit ? (hit.kind === "Radiology" ? "Radiology" : "Pathology") : t.category }
+                                    ? { ...t, name: typed, price: undefined, unpriced: undefined, category: hit ? (hit.kind === "Radiology" ? "Radiology" : "Pathology") : t.category }
                                     : t,
                                 ),
                               )
                             }}
                             className={`${cell} font-semibold text-gray-900`}
+                          />
+                          <InvestigationStatusLine
+                            resolved={resolved}
+                            onChange={labSent ? undefined : (next) => onLabTests(labTests.map((t, i) => (i === index ? next : t)))}
                           />
                         </td>
                         <td className="px-3 py-1.5 w-36">
@@ -6823,16 +6925,15 @@ function ReviewAndDispatch({
                           </select>
                         </td>
                         <td className="px-3 py-1.5 w-24 font-mono text-[11.5px]">
-                          {(() => {
-                            const price = priceForTest(test.name)
-                            return test.name.trim() ? (
-                              price > 0 ? (
-                                <span className="text-slate-800">₹{price.toLocaleString("en-IN")}</span>
-                              ) : (
-                                <span className="text-amber-700" title="Administration has not set a price for this test (Rates & Charges)">not set</span>
-                              )
-                            ) : null
-                          })()}
+                          {!test.name.trim() ? null : resolved.sentUnpriced ? (
+                            <span className="text-amber-700">to be priced</span>
+                          ) : resolved.result.status === "MATCHED" && resolved.result.matched?.price ? (
+                            <span className="text-slate-800">₹{resolved.result.matched.price.toLocaleString("en-IN")}</span>
+                          ) : resolved.result.status === "TARIFF_UNAVAILABLE" ? (
+                            <span className="text-amber-700" title="Administration has not set a price for this test (Rates & Charges)">not set</span>
+                          ) : (
+                            <span className="text-[#94A3B8]">—</span>
+                          )}
                         </td>
                         <td className="px-3 py-1.5 w-28">
                           <select
@@ -6851,7 +6952,7 @@ function ReviewAndDispatch({
                         </td>
                         <td className="px-3 py-1.5 w-28 font-medium text-[#475569]">
                           <span className="text-[11px] bg-slate-100 text-slate-700 font-semibold px-2 py-0.5 rounded">
-                            {labSent ? "Sent to Billing" : "Ready"}
+                            {labSent ? "Sent to Billing" : resolved.blocked && test.name.trim() ? "Needs your check" : "Ready"}
                           </span>
                         </td>
                         <td className="px-3 py-1.5 w-8">

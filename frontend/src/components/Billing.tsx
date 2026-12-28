@@ -1,3 +1,6 @@
+import { latestOnly } from "../lib/latestOnly"
+import { onlyPatientNamed } from "../lib/patientMatch"
+import { PAYER_NOT_RECORDED, SELF_PAY } from "../lib/payer"
 import React, { useState, useEffect, useMemo, useRef } from "react"
 import { PriceMaster } from "../services/priceMaster"
 import { DiagnosticTariffDatabase } from "../services/diagnosticTariffDb"
@@ -350,6 +353,7 @@ export default function Billing({
   const [quickDept, setQuickDept] = useState<DepartmentType>("Outpatient")
   const [quickService, setQuickService] = useState("")
   const [quickAmount, setQuickAmount] = useState<number>(0)
+  const [quickPayer, setQuickPayer] = useState<string>(PAYER_NOT_RECORDED)
   // Everything Administration has priced (Rates & Charges): services, lab tests, imaging studies, extra charges.
   const [rateTick, setRateTick] = useState(0)
   useEffect(() => {
@@ -458,12 +462,14 @@ export default function Billing({
     if (claims.length > 0) {
       const preselected = BillingDatabase.getPreselectedClaimForBilling()
       if (preselected) {
+        // a name handed over from another screen counts only if one patient has exactly that name
+        const namedId = onlyPatientNamed(preselected, claims, (c) => c.patientName, (c) => c.patientId)?.patientId
         const matchesPreselected = (c: (typeof claims)[number]) =>
           c.id === preselected ||
           c.invoiceNo === preselected ||
           c.encounterId === preselected ||
           c.patientId === preselected ||
-          (c.patientName && c.patientName.toLowerCase() === preselected.toLowerCase())
+          (Boolean(namedId) && c.patientId === namedId)
         const found =
           claims.find((c) => matchesPreselected(c) && isClaimPendingDue(c)) ||
           claims.find(matchesPreselected)
@@ -1090,7 +1096,7 @@ export default function Billing({
         gender: "Other",
         phone: "",
         department: quickDept,
-        insuranceProvider: "Self-Pay",
+        insuranceProvider: quickPayer,
         policyNumber: "N/A",
         status: "Draft",
         items,
@@ -2717,6 +2723,20 @@ export default function Billing({
                     <option value="Radiology">Radiology &amp; Imaging</option>
                   </select>
                 </div>
+                <div>
+                  <label htmlFor="quick-payer" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Payer:
+                  </label>
+                  <select
+                    id="quick-payer"
+                    value={quickPayer}
+                    onChange={(e) => setQuickPayer(e.target.value)}
+                    className="w-full px-3 py-1.5 bg-white border border-slate-300 text-xs font-semibold"
+                  >
+                    <option value={PAYER_NOT_RECORDED}>Not recorded</option>
+                    <option value={SELF_PAY}>Self-Pay</option>
+                  </select>
+                </div>
               </div>
 
               <div>
@@ -2890,9 +2910,11 @@ function UnifiedBillView() {
     }
   }, [])
 
+  const [beginSearch] = useState(latestOnly)
   const search = async (id: string) => {
     const rawQuery = id.trim()
     if (!rawQuery) return
+    const stillWanted = beginSearch()
     setLoading(true)
     setError(null)
 
@@ -2900,49 +2922,38 @@ function UnifiedBillView() {
     let targetUmr = rawQuery
     let resolvedName = ""
 
-    // 1. Resolve from local BillingDatabase (UMR, MRN, Name, or Invoice No)
+    // A number or invoice number identifies one patient. A name is only a way to look: it is followed when exactly one patient matches.
+    const byName = new Map<string, string>()
+    let exactUmr = ""
+    const offer = (umr: string | undefined, name: string, ...numbers: (string | undefined)[]) => {
+      if (!umr) return
+      if (numbers.some((n) => (n || "").toLowerCase() === qLower)) {
+        exactUmr ||= umr
+        resolvedName = resolvedName || name
+      } else if (name.toLowerCase().includes(qLower)) byName.set(umr.toUpperCase(), name)
+    }
     try {
-      const allLedgers = BillingDatabase.getAllUmrLedgers()
-      const matchingLedger = allLedgers.find(
-        (l) =>
-          (l.umr || "").toLowerCase() === qLower ||
-          (l.mrn || "").toLowerCase() === qLower ||
-          (l.patientName || "").toLowerCase().includes(qLower) ||
-          (l.invoices || []).some((inv) => (inv.invoiceNo || "").toLowerCase() === qLower),
-      )
-      if (matchingLedger) {
-        targetUmr = matchingLedger.umr
-        resolvedName = matchingLedger.patientName || ""
-      }
+      for (const l of BillingDatabase.getAllUmrLedgers())
+        offer(l.umr, l.patientName || "", l.umr, l.mrn, ...(l.invoices || []).map((inv) => inv.invoiceNo))
     } catch {}
-
-    // 2. If not resolved locally, resolve from backend /api/patients and /api/billing/invoices
-    if (targetUmr === rawQuery) {
+    if (!exactUmr) {
       try {
         const ptRes = await apiFetch<{
           patients?: Array<{ patient_id: string; name?: string; last_name?: string }>
         }>(`/api/patients?q=${encodeURIComponent(rawQuery)}`)
-        const pts = ptRes?.patients || []
-        const exact =
-          pts.find((p) => p.patient_id.toLowerCase() === qLower) ||
-          pts.find((p) => `${p.name || ""} ${p.last_name || ""}`.trim().toLowerCase().includes(qLower))
-        if (exact?.patient_id) {
-          targetUmr = exact.patient_id
-          resolvedName = `${exact.name || ""} ${exact.last_name || ""}`.trim()
-        }
+        for (const p of ptRes?.patients || []) offer(p.patient_id, `${p.name || ""} ${p.last_name || ""}`.trim(), p.patient_id)
       } catch {}
+      for (const d of directory) offer(d.patient_id, d.patient_name, d.patient_id)
     }
+    if (!stillWanted()) return
 
-    if (targetUmr === rawQuery) {
-      const dirMatch = directory.find(
-        (d) =>
-          d.patient_id.toLowerCase() === qLower ||
-          d.patient_name.toLowerCase().includes(qLower),
-      )
-      if (dirMatch) {
-        targetUmr = dirMatch.patient_id
-        resolvedName = dirMatch.patient_name
-      }
+    if (exactUmr) targetUmr = exactUmr
+    else if (byName.size === 1) [[targetUmr, resolvedName]] = byName
+    else if (byName.size > 1) {
+      setLedger(null)
+      setError(`${byName.size} patients match "${rawQuery}": ${[...byName].slice(0, 5).map(([umr, name]) => `${name} (${umr})`).join(", ")}. Enter the patient ID.`)
+      setLoading(false)
+      return
     }
 
     // Local ledger (every bill raised in this app across all departments)
@@ -3004,6 +3015,7 @@ function UnifiedBillView() {
         // Backend optional
       }
 
+      if (!stillWanted()) return
       const local = fromLocal()
       // Merge backend and local invoices, deduplicating strictly by invoice_no
       const mergedInvoices: RealInvoice[] = []
@@ -3049,11 +3061,12 @@ function UnifiedBillView() {
         setError(`No invoices found for patient query "${rawQuery}".`)
       }
     } catch {
+      if (!stillWanted()) return
       const local = fromLocal()
       setLedger(local ? { ...local, patient_name: resolvedName || undefined } : null)
       if (!local) setError(`No invoices found for patient query "${rawQuery}".`)
     } finally {
-      setLoading(false)
+      if (stillWanted()) setLoading(false)
     }
   }
 

@@ -836,10 +836,11 @@ function TestMessageBlock() {
         channels: [testChannel],
         message: `Hello! This is a test message from HospAI Enterprise Hospital Management System at ${new Date().toLocaleTimeString()}.`,
       })
-      if (res.sent > 0) {
+      const outcome = res.results[0]
+      if (outcome?.status === "sent") {
         setStatus(`✓ Test message accepted by ${testChannel.toUpperCase()} provider!`)
       } else {
-        setStatus(`Message queued. Status: ${res.queued ? "Queued (provider gateway pending)" : "Failed"}. Check outbox.`)
+        setStatus(`${outcome?.status === "queued" ? "Queued (provider gateway pending)" : `Not sent${outcome?.error ? `: ${outcome.error}` : ""}`}. Check outbox.`)
       }
     } catch (err: any) {
       setStatus(`Error: ${err?.message || "Failed to send test message."}`)

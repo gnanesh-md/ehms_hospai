@@ -64,6 +64,7 @@ export type RadiologyReportStatus =
 export interface ExtendedRadiologyRecord extends RadiologyStudyRecord {
   opNumber?: string
   ipNumber?: string
+  draftSavedAt?: string
   orderDate?: string
   nurseVerified?: boolean
   nurseVerifiedBy?: string
@@ -245,7 +246,7 @@ export class RadiologyWorkflowDb {
    * Fast O(1) payment status resolver.
    */
   static getPaymentStatusFromBilling(
-    study: Partial<ExtendedRadiologyRecord>,
+    study: Partial<Pick<RadiologyStudyRecord, "paymentStatusDisplay" | "paidReceiptNo" | "invoiceNo" | "isPaid" | "paymentStatus">>,
   ): { status: RadiologyPaymentStatus; receiptNo?: string; invoiceNo?: string } {
     if (study.paymentStatusDisplay) {
       return {
@@ -733,7 +734,6 @@ export class RadiologyWorkflowDb {
           ),
           hasBillingDiscrepancy,
           billingDiscrepancyReason,
-          gender: (study as any).gender || (ext as any).gender,
           paidReceiptNo: receiptNo,
           normalizedStatus: normStatus,
           normalizedReportStatus: normRepStatus,
@@ -1171,8 +1171,6 @@ export class RadiologyWorkflowDb {
       scanningStage: 2,
       scanningStartedAt: study.scanningStartedAt || nowIso,
       scanStartedAt: study.scanStartedAt || new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      patientVerified: true,
-      safetyCleared: true,
       history: updatedHistory,
     }
 
@@ -1988,7 +1986,7 @@ export class RadiologyWorkflowDb {
         draftData: {
           indication: study.indication || "Diagnostic investigation ordered per clinical consultation.",
           technique: study.technique || `Diagnostic ${study.modality || "Radiology"} scan protocol.`,
-          comparison: study.comparison || "No prior imaging studies available for comparison.",
+          comparison: study.comparison || "",
           findingsText,
           impressionText,
           reportingSpecialist: study.radiologist || study.finalizedBy || specialistName,
@@ -2025,7 +2023,7 @@ export class RadiologyWorkflowDb {
       draftData: {
         indication,
         technique,
-        comparison: study.comparison || "No prior imaging studies available for comparison.",
+        comparison: study.comparison || "",
         findingsText: defaultFindings,
         impressionText: defaultImpression,
         reportingSpecialist: study.radiologist || specialistName,
