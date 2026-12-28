@@ -87,7 +87,7 @@ function proxyTo(targetUrl, stripPrefix, req, res, unavailableMsg) {
   headers["x-real-ip"] = req.headers["cf-connecting-ip"] || req.headers["x-real-ip"] || ip
   headers["x-forwarded-for"] = [req.headers["x-forwarded-for"], ip].filter(Boolean).join(", ")
   headers["x-forwarded-proto"] = req.headers["x-forwarded-proto"] || (req.socket.encrypted ? "https" : "http")
-  const forwardPath = stripPrefix ? (req.originalUrl || req.url).replace(stripPrefix, "") || "/" : req.url
+  const forwardPath = stripPrefix ? (req.originalUrl || req.url).replace(stripPrefix, "") || "/" : req.originalUrl || req.url
   const upstream = http.request(
     { hostname: targetUrl.hostname, port: targetUrl.port || 80, method: req.method, path: forwardPath, headers },
     (up) => {
