@@ -21,6 +21,7 @@ def test_the_hospital_term_list_is_passed_to_whisper_as_the_prompt(monkeypatch):
 
     class FakeSegment:
         text = " BP 120/80 "
+        start, end = 0.0, 1.5
 
     class FakeModel:
         def transcribe(self, path, **kwargs):

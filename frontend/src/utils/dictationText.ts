@@ -237,7 +237,6 @@ const SPOKEN_PUNCT: [RegExp, string][] = [
   [/\s*\b(?:full stop)\b\s*/gi, ". "],
   [/\s*\b(?:comma)\b\s*/gi, ", "],
   [/\s*\b(?:question mark)\b\s*/gi, "? "],
-  [/\s*\b(?:colon)\b\s*/gi, ": "],
   [/\s*\b(?:semicolon)\b\s*/gi, "; "],
   [/\s*\b(?:new paragraph)\b\s*/gi, "\n\n"],
   [/\s*\b(?:new line|next line)\b\s*/gi, "\n"],

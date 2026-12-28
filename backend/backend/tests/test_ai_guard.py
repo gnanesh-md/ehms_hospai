@@ -256,7 +256,7 @@ def test_transcription_is_refused_politely_when_busy_or_failing(client, monkeypa
     import io
     import modules.ai_exports.routes as routes
     monkeypatch.setenv("AI_BREAKER_FAILURES", "1")
-    monkeypatch.setattr(routes, "transcribe_audio", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("gpu out of memory")))
+    monkeypatch.setattr(routes, "transcribe_audio_detailed", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("gpu out of memory")))
 
     def post():
         return authed(client).post("/api/ai/transcribe", data={"file": (io.BytesIO(b"RIFFxxxx"), "note.wav")}, content_type="multipart/form-data")
@@ -270,7 +270,7 @@ def test_transcription_is_refused_politely_when_busy_or_failing(client, monkeypa
 def test_transcription_still_works_when_the_engine_does(client, monkeypatch):
     import io
     import modules.ai_exports.routes as routes
-    monkeypatch.setattr(routes, "transcribe_audio", lambda *a, **k: "patient has fever")
+    monkeypatch.setattr(routes, "transcribe_audio_detailed", lambda *a, **k: {"text": "patient has fever"})
     res = authed(client).post("/api/ai/transcribe", data={"file": (io.BytesIO(b"RIFFxxxx"), "note.wav")}, content_type="multipart/form-data")
     assert res.status_code == 200 and res.get_json() == {"text": "patient has fever"}
 
